@@ -4,6 +4,7 @@ import { NavLink, useMatch } from "react-router";
 import { LogoMark } from "@/components/logo";
 import { StatusDot } from "@/components/ui/badge";
 import { Kbd } from "@/components/ui/kbd";
+import { modKeyLabel } from "@/lib/platform";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useDatasets, useHealth, useProjects } from "@/lib/api/hooks";
@@ -129,7 +130,7 @@ export function Sidebar({
           <Search className="size-3.5" />
           <span className="flex-1 text-left">Search…</span>
           <span className="flex gap-0.5">
-            <Kbd>⌘</Kbd>
+            <Kbd>{modKeyLabel}</Kbd>
             <Kbd>K</Kbd>
           </span>
         </button>
@@ -177,7 +178,7 @@ export function Sidebar({
                     />
                     <span className="truncate">{project.name}</span>
                     {project.dataset_count > 0 && !active ? (
-                      <span className="tabular ml-auto text-2xs text-fg-faint">{project.dataset_count}</span>
+                      <span className="tabular ml-auto text-2xs text-fg-subtle">{project.dataset_count}</span>
                     ) : null}
                   </SidebarLink>
                   {active ? <ProjectDatasets projectId={project.id} onNavigate={onNavigate} /> : null}

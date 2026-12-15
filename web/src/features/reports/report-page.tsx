@@ -75,7 +75,7 @@ export default function ReportPage() {
     <div className="min-h-full">
       <div className="sticky top-0 z-10 flex h-12 items-center justify-between gap-3 border-b border-border bg-surface/85 px-6 backdrop-blur lg:px-10">
         <nav className="flex min-w-0 items-center gap-1.5 text-xs text-fg-subtle" aria-label="Breadcrumb">
-          <Link to="/" className="hover:text-fg">
+          <Link to="/" className="shrink-0 hover:text-fg">
             Projects
           </Link>
           <span className="text-fg-faint">/</span>
@@ -83,7 +83,7 @@ export default function ReportPage() {
             {project.data?.name ?? "…"}
           </Link>
           <span className="text-fg-faint">/</span>
-          <span className="truncate text-fg-muted">Report</span>
+          <span className="shrink-0 text-fg-muted">Report</span>
         </nav>
         {r ? (
           <div className="flex items-center gap-1.5">

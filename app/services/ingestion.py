@@ -24,6 +24,7 @@ import logging
 import uuid
 
 from app.core.config import get_settings
+from app.core.serialization import to_json_safe
 from app.data.loader import load_tabular_file
 from app.data.profiler import DataProfiler
 from app.data.semantic_schema import SemanticSchemaGenerator
@@ -167,12 +168,12 @@ class IngestionService:
 
             self._storage.put_object(
                 prof_key,
-                json.dumps(profile.to_dict(), indent=2).encode("utf-8"),
+                json.dumps(to_json_safe(profile.to_dict()), indent=2).encode("utf-8"),
                 content_type="application/json",
             )
             self._storage.put_object(
                 schema_key,
-                json.dumps(semantic_schema.to_dict(), indent=2).encode("utf-8"),
+                json.dumps(to_json_safe(semantic_schema.to_dict()), indent=2).encode("utf-8"),
                 content_type="application/json",
             )
 

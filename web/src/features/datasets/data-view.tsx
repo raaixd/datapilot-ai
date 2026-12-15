@@ -63,6 +63,8 @@ export default function DataView() {
           maxHeight="calc(100dvh - 290px)"
           showIndex
           rowOffset={offset}
+          // Rows arrive a page at a time; sorting one page would mislead.
+          sortable={false}
           className="bg-surface shadow-sm"
         />
       )}

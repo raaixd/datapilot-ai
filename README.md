@@ -191,12 +191,6 @@ build and Terraform validation on every push.
   by a hosted model.
 - There is no authentication — deploy behind your own access control.
 
-## Acknowledgements
-
-Inspired by [AI-data-analyst](https://github.com/NeejiMed/AI-data-analyst) by
-NeejiMed (MIT). Veridex is an independent implementation — see
-[NOTICE.md](NOTICE.md).
-
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). See also [NOTICE.md](NOTICE.md).

@@ -75,6 +75,14 @@ def _is_text_type(sqltype: str) -> bool:
     return any(t in sqltype.upper() for t in ["CHAR", "TEXT", "VARCHAR", "STRING", "OBJECT"])
 
 
+# One column line of describe_schema_text(). The name is matched greedily up
+# to the *last* "(TYPE...)" group so names containing spaces, dots, hyphens
+# or their own parentheses ("Revenue (USD)") survive intact.
+_SCHEMA_LINE = re.compile(
+    r"^-\s+(.+)\s+\(([A-Za-z][A-Za-z0-9_ ]*)(?:,[^\)]*)?\)(?:\s*\[[^\]]*\])?(?:\s*values:\s*\[(.*)\])?$"
+)
+
+
 def _parse_schema_block(schema_description: str) -> dict[str, dict]:
     """Parse the pipe-formatted schema text produced by
     app.agents.planner.describe_schema_text(). Returns, per table:
@@ -90,7 +98,7 @@ def _parse_schema_block(schema_description: str) -> dict[str, dict]:
             current_table = line[len("TABLE ") :].split(" ")[0].strip(":")
             tables[current_table] = {"columns": [], "samples": {}}
         elif line.startswith("- ") and current_table:
-            m = re.match(r"-\s*(\w+)\s*\(([^,\)]+)(?:[^\)]*)\)(?:\s*\[[^\]]*\])?(?:\s*values:\s*\[(.*)\])?", line)
+            m = _SCHEMA_LINE.match(line)
             if m:
                 col_name, col_type, values_blob = m.group(1), m.group(2).strip(), m.group(3)
                 tables[current_table]["columns"].append((col_name, col_type))
@@ -168,42 +176,109 @@ _BY_NON_DIMENSIONS = set(_METRIC_WORDS) | {
     "itself",
     "name",
 }
+_BY_NON_DIMENSIONS |= {
+    "row",
+    "rows",
+    "record",
+    "records",
+    "entry",
+    "entries",
+    "transaction",
+    "transactions",
+    "order",
+    "orders",
+    "sale",
+    "sales",
+    "result",
+    "results",
+    "item",
+    "items",
+    "one",
+    "ones",
+    "performer",
+    "performers",
+    "performing",
+    "selling",
+    "seller",
+    "sellers",
+    "earning",
+    "earners",
+    "highest",
+    "lowest",
+    "most",
+    "least",
+    "biggest",
+    "largest",
+    "smallest",
+}
 _GROUPING_CONCEPTS = ("product", "region", "category", "channel", "customer")
 _GROUPING_CUES = re.compile(r"\b(by|per|each|which|what|top|bottom|across|between)\b")
+# Phrases that name the thing being grouped: "by country", "per store",
+# "top 5 cities", "which warehouse".
+_GROUPING_NOUN_PATTERNS = (
+    re.compile(r"\b(?:by|per)\s+(?:the\s+|each\s+|total\s+)?([a-z]+)"),
+    re.compile(r"\b(?:top|bottom)\s+(?:\d+\s+|ten\s+|five\s+|three\s+)?([a-z]+)"),
+    re.compile(r"\bwhich\s+([a-z]+)"),
+)
 
 
-def _missing_dimension_reference(qlower: str, columns: list[tuple[str, str]], rank_hint: bool) -> str | None:
-    """Name a grouping concept the question asks for but the schema lacks.
+def _singular(word: str) -> str:
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if re.search(r"(s|x|ch|sh)es$", word):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
 
-    Only fires when the question actually groups ("by region", "top regions",
-    "which region") and the concept word appears as a whole word -- a stray
-    substring is never enough.
+
+def _word_matches_synonym(word: str, synonym: str) -> bool:
+    return word == synonym or _singular(word) == synonym
+
+
+def _is_known_grouping_word(word: str, columns: list[tuple[str, str]]) -> bool:
+    if word in _BY_NON_DIMENSIONS or _singular(word) in _BY_NON_DIMENSIONS:
+        return True
+    for name, _ in columns:
+        parts = normalize(name).split()
+        if mentioned_in_text(name, word) or word in parts or _singular(word) in parts:
+            return True
+    return any(
+        _word_matches_synonym(word, syn)
+        for synonyms in CONCEPT_SYNONYMS.values()
+        for syn in synonyms
+        if " " not in syn and "_" not in syn
+    )
+
+
+def _missing_dimension_reference(
+    qlower: str, columns: list[tuple[str, str]], rank_hint: bool
+) -> tuple[str, str] | None:
+    """Name a grouping the question asks for but the schema lacks.
+
+    Returns `(word_in_question, display_name)` or None. Only fires when the
+    question actually groups ("by region", "top regions", "which region")
+    and the word appears whole -- a stray substring is never enough.
     """
     if not (rank_hint or _GROUPING_CUES.search(qlower)):
         return None
-    # "sales by country": an explicit group-by on a word no column or concept explains.
-    by_match = re.search(r"\bby\s+(?:the\s+|each\s+|total\s+)?([a-z]+)", qlower)
-    if by_match:
-        word = by_match.group(1)
-        known = (
-            word in _BY_NON_DIMENSIONS
-            or any(mentioned_in_text(name, word) or normalize(word) in normalize(name).split() for name, _ in columns)
-            or any(
-                re.fullmatch(rf"{re.escape(syn)}(e?s)?", word)
-                for synonyms in CONCEPT_SYNONYMS.values()
-                for syn in synonyms
-                if " " not in syn and "_" not in syn
-            )
-        )
-        if not known:
-            return f"'{word}'"
+    # "sales by country", "top 5 cities": a grouping noun no column or concept explains.
+    for pattern in _GROUPING_NOUN_PATTERNS:
+        match = pattern.search(qlower)
+        if match and not _is_known_grouping_word(match.group(1), columns):
+            word = match.group(1)
+            return word, f"'{_singular(word)}'"
     for concept in _GROUPING_CONCEPTS:
         synonyms = [syn for syn in CONCEPT_SYNONYMS.get(concept, [concept]) if " " not in syn and "_" not in syn]
-        if not any(re.search(rf"\b{re.escape(syn)}(e?s)?\b", qlower) for syn in synonyms):
+        mentioned = next(
+            (w for w in re.findall(r"[a-z]+", qlower) if any(_word_matches_synonym(w, syn) for syn in synonyms)),
+            None,
+        )
+        if mentioned is None:
             continue
         if find_columns_for_concept(columns, concept, _is_text_type):
             return None
-        return concept
+        return mentioned, concept
     return None
 
 
@@ -313,6 +388,7 @@ class MockLLMClient(LLMClient):
                 "time_granularity": "month",
                 "metric_alias": None,
                 "ambiguous_options": [],
+                "missing_reference": None,
                 "clarification_needed": None,
             }
             plan.update(overrides)
@@ -351,7 +427,7 @@ class MockLLMClient(LLMClient):
         columns = tables[table_name]["columns"]
         samples = tables[table_name]["samples"]
 
-        is_count_question = any(h in qlower for h in COUNT_HINTS)
+        is_count_question = any(re.search(rf"\b{re.escape(h)}s?\b", qlower) for h in COUNT_HINTS)
         sort_phrase_hint = any(p in qlower for p in _ASC_PHRASES + _DESC_PHRASES)
         rank_hint = any(h in qlower for h in _RANK_HINTS) or sort_phrase_hint
         time_hint = any(h in qlower for h in _TIME_HINTS)
@@ -403,12 +479,15 @@ class MockLLMClient(LLMClient):
         if dimension_column is None:
             missing = _missing_dimension_reference(qlower, columns, rank_hint)
             if missing:
+                word, display = missing
                 # Sampled columns are the low-cardinality categoricals -- the ones worth grouping by.
                 groupable = [n for n, _ in columns if n in samples] or [n for n, t in columns if _is_text_type(t)]
                 return json.dumps(
                     base_plan(
+                        ambiguous_options=groupable,
+                        missing_reference=word,
                         clarification_needed=(
-                            f"This dataset has no {missing} column to group by. "
+                            f"This dataset has no {display} column to group by. "
                             + (
                                 f"You could break it down by {', '.join(groupable)} instead."
                                 if groupable
@@ -463,7 +542,7 @@ class MockLLMClient(LLMClient):
         # missed phrasing like "revenue by categories" against a column
         # literally named "product_category" -- the concept word alone,
         # not the full column name, is what appears in real questions.)
-        implicit_groupby = dimension_column is not None and re.search(r"\bby\b", qlower)
+        implicit_groupby = dimension_column is not None and re.search(r"\b(by|per)\b", qlower)
         limit = extract_limit(qlower)
         singular = is_singular_ranking_phrase(qlower) and dimension_column is not None
 

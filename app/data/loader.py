@@ -54,12 +54,12 @@ def load_tabular_file(file_or_path, filename: str) -> pd.DataFrame:
     suffix = Path(filename).suffix.lower()
 
     if suffix == ".csv":
-        return _load_csv_with_encoding_fallback(file_or_path, filename)
+        return normalize_column_names(_load_csv_with_encoding_fallback(file_or_path, filename))
 
     if suffix in (".xlsx", ".xls"):
         engine = "openpyxl" if suffix == ".xlsx" else "xlrd"
         try:
-            return pd.read_excel(file_or_path, engine=engine)
+            return normalize_column_names(pd.read_excel(file_or_path, engine=engine))
         except ImportError as exc:
             raise MissingOptionalDependencyError(
                 f"Reading '{suffix}' files requires the '{engine}' package. Install it with `pip install {engine}`."
@@ -73,11 +73,56 @@ def load_tabular_file(file_or_path, filename: str) -> pd.DataFrame:
     )
 
 
+def normalize_column_names(df: pd.DataFrame) -> pd.DataFrame:
+    """Give every column a usable, unique name.
+
+    SQLite identifiers are case-insensitive, so `Region` and `region` would
+    collide when the frame is loaded into the analytical database -- the
+    dataset would appear READY and then fail on every question. Blank and
+    `Unnamed: N` headers (pandas' placeholder for an empty header cell) get
+    a positional name instead.
+    """
+    seen: set[str] = set()
+    names: list[str] = []
+    for position, raw in enumerate(df.columns, start=1):
+        name = " ".join(str(raw).split())
+        if not name or name.lower().startswith("unnamed:"):
+            name = f"column_{position}"
+        candidate, suffix = name, 2
+        while candidate.lower() in seen:
+            candidate = f"{name}_{suffix}"
+            suffix += 1
+        seen.add(candidate.lower())
+        names.append(candidate)
+    if names != [str(c) for c in df.columns]:
+        df = df.copy()
+        df.columns = names
+    return df
+
+
+# Separators tried when a CSV parses as a single column. Semicolons are the
+# default in locales that use a decimal comma (most of Europe); tabs and
+# pipes are common in exports.
+_ALTERNATE_SEPARATORS = (";", "\t", "|")
+
+
+def _read_csv(file_or_path, encoding: str) -> pd.DataFrame:
+    df = pd.read_csv(file_or_path, encoding=encoding)
+    if df.shape[1] != 1:
+        return df
+    header = str(df.columns[0])
+    for sep in _ALTERNATE_SEPARATORS:
+        if sep in header:
+            _rewind(file_or_path)
+            return pd.read_csv(file_or_path, encoding=encoding, sep=sep)
+    return df
+
+
 def _load_csv_with_encoding_fallback(file_or_path, filename: str) -> pd.DataFrame:
     last_decode_error: UnicodeDecodeError | None = None
     for attempt, encoding in enumerate(_CSV_ENCODING_FALLBACKS):
         try:
-            df = pd.read_csv(file_or_path, encoding=encoding)
+            df = _read_csv(file_or_path, encoding)
             if attempt > 0:
                 logger.warning("'%s' was not valid UTF-8; successfully re-read using %s instead.", filename, encoding)
             return df

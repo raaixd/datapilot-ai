@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { cn } from "@/lib/cn";
-import { formatNumber, isNumeric } from "@/lib/format";
+import { columnFractionDigits, formatFixed, formatNumber, isNumeric } from "@/lib/format";
 
 type Row = Record<string, unknown>;
 
@@ -12,6 +12,10 @@ function compare(a: unknown, b: unknown): number {
   if (b === null || b === undefined) return -1;
   if (isNumeric(a) && isNumeric(b)) return a - b;
   return String(a).localeCompare(String(b), undefined, { numeric: true });
+}
+
+function formatCell(value: number, digits: number | null | undefined): string {
+  return digits === null || digits === undefined ? formatNumber(value) : formatFixed(value, digits);
 }
 
 export function DataTable({
@@ -33,13 +37,14 @@ export function DataTable({
 }) {
   const [sort, setSort] = useState<{ column: string; dir: 1 | -1 } | null>(null);
 
+  // Numeric columns, mapped to the decimal places that keep them aligned.
   const numericColumns = useMemo(() => {
-    const set = new Set<string>();
+    const digits = new Map<string, number | null>();
     for (const column of columns) {
       const values = rows.map((row) => row[column]).filter((v) => v !== null && v !== undefined);
-      if (values.length > 0 && values.every(isNumeric)) set.add(column);
+      if (values.length > 0 && values.every(isNumeric)) digits.set(column, columnFractionDigits(values));
     }
-    return set;
+    return digits;
   }, [columns, rows]);
 
   const sorted = useMemo(() => {
@@ -108,7 +113,7 @@ export function DataTable({
           {sorted.map((row, index) => (
             <tr key={index} className="transition-colors hover:bg-surface-2/70">
               {showIndex ? (
-                <td className="tabular border-b border-border px-3 py-1.5 text-right font-mono text-2xs text-fg-faint">
+                <td className="tabular border-b border-border px-3 py-1.5 text-right font-mono text-2xs text-fg-subtle">
                   {rowOffset + index + 1}
                 </td>
               ) : null}
@@ -122,11 +127,15 @@ export function DataTable({
                     className={cn(
                       "max-w-80 truncate border-b border-border px-3 py-1.5 whitespace-nowrap",
                       numeric ? "tabular text-right font-mono" : "text-fg",
-                      empty && "text-fg-faint",
+                      empty && "text-fg-subtle",
                     )}
                     title={empty ? undefined : String(value)}
                   >
-                    {empty ? "null" : numeric ? formatNumber(value) : String(value)}
+                    {empty
+                      ? "null"
+                      : numeric
+                        ? formatCell(value as number, numericColumns.get(column))
+                        : String(value)}
                   </td>
                 );
               })}

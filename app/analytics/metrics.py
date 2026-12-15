@@ -62,9 +62,13 @@ def compute_result_metrics(
     if result.empty or metric_alias not in result.columns:
         return metrics
 
-    values = pd.to_numeric(result[metric_alias], errors="coerce").dropna()
     has_dimension = dimension_column is not None and dimension_column in result.columns
     has_period = period_column is not None and period_column in result.columns
+    if has_period:
+        # Direction and period-over-period change read the series in order,
+        # so never trust the query's ORDER BY to have been chronological.
+        result = result.sort_values(period_column, kind="stable")
+    values = pd.to_numeric(result[metric_alias], errors="coerce").dropna()
 
     if len(values) == 0 and not has_dimension and not has_period:
         # A plain aggregate (SUM/AVG/MIN/MAX) over zero source rows returns
@@ -90,7 +94,7 @@ def compute_result_metrics(
         metrics[metric_alias] = _clean_number(values.iloc[0])
         label_col = dimension_column if has_dimension else (period_column if has_period else None)
         if label_col is not None:
-            metrics["top_entry"] = str(result.iloc[0][label_col])
+            metrics["top_entry"] = _label(result.iloc[0][label_col])
         return metrics
 
     if len(values) > 1:
@@ -102,10 +106,10 @@ def compute_result_metrics(
         label_col = dimension_column if has_dimension else (period_column if has_period else None)
         if label_col is not None:
             top_row = result.loc[values.idxmax()]
-            metrics["top_entry"] = str(top_row[label_col])
+            metrics["top_entry"] = _label(top_row[label_col])
             metrics["top_value"] = _clean_number(values.max())
             bottom_row = result.loc[values.idxmin()]
-            metrics["bottom_entry"] = str(bottom_row[label_col])
+            metrics["bottom_entry"] = _label(bottom_row[label_col])
             metrics["bottom_value"] = _clean_number(values.min())
 
             if has_period and not has_dimension:
@@ -150,7 +154,7 @@ def _per_dimension_trend(result: pd.DataFrame, dimension_column: str, period_col
             continue
         direction = _trend_direction(series)
         (declining if direction == "decreasing" else increasing if direction == "increasing" else flat).append(
-            str(dim_value)
+            _label(dim_value)
         )
 
     return {
@@ -159,6 +163,13 @@ def _per_dimension_trend(result: pd.DataFrame, dimension_column: str, period_col
         "flat_entities": flat,
         "entities_analyzed": len(declining) + len(increasing) + len(flat),
     }
+
+
+def _label(value) -> str:
+    """Display text for a group label; SQL NULL becomes "(missing)", not "nan"."""
+    if value is None or (isinstance(value, float) and math.isnan(value)) or value is pd.NA or value is pd.NaT:
+        return "(missing)"
+    return str(value)
 
 
 def _clean_number(value) -> float | int | None:

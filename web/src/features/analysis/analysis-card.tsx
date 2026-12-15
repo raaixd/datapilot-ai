@@ -275,7 +275,7 @@ export function AnalysisCard({
   return (
     <article className="group/card animate-rise" aria-label={analysis.question}>
       <header className="mb-3 flex items-start gap-3">
-        <h3 className="min-w-0 flex-1 pt-0.5 text-[15px] leading-snug font-semibold tracking-[-0.01em] text-balance text-fg">
+        <h3 className="min-w-0 flex-1 pt-0.5 text-[15px] leading-snug font-semibold tracking-[-0.01em] text-balance [overflow-wrap:anywhere] text-fg">
           {analysis.question}
         </h3>
         <div className="flex shrink-0 items-center gap-1">

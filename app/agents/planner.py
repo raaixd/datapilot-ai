@@ -53,6 +53,9 @@ class AnalysisPlan:
     time_granularity: str = "month"
     metric_alias: str | None = None
     ambiguous_options: list[str] = field(default_factory=list)
+    # The word in the question that names a grouping the data doesn't have
+    # ("country"); clarification follow-ups substitute a real column for it.
+    missing_reference: str | None = None
     question: str = ""  # the original question this plan was built for (provenance, and used by
     # SQLGenerator to re-run retrieval for the SQL-generation prompt)
 
@@ -161,6 +164,7 @@ class AnalysisPlanner:
             time_granularity=data.get("time_granularity", "month"),
             metric_alias=data.get("metric_alias"),
             ambiguous_options=data.get("ambiguous_options") or [],
+            missing_reference=data.get("missing_reference"),
             question=question,
         )
 

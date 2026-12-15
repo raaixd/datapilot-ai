@@ -140,6 +140,8 @@ export function ProjectPage() {
                 type="file"
                 accept={ACCEPTED_EXTENSIONS.join(",")}
                 className="sr-only"
+                tabIndex={-1}
+                aria-hidden
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) intake.uploadFile(file);

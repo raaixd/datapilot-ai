@@ -131,9 +131,12 @@ class DatasetRuntimeCache:
             db.load_dataframe(frame, table_name)
             profile = DataProfiler().profile(frame, dataset_name=table_name)
             semantic_schema = extract_semantic_schema(frame, profile, dataset_id=table_name)
-        except Exception:
+        except Exception as exc:
             db.close()
-            raise
+            logger.exception("Failed to prepare dataset %s for analysis", dataset.id)
+            raise DatasetUnavailableError(
+                f"'{dataset.filename}' could not be prepared for analysis. Try re-uploading it."
+            ) from exc
 
         orchestrator = Orchestrator(db, get_llm_client(), settings.max_result_rows, settings)
         logger.info("Loaded dataset %s into runtime cache (%d rows)", dataset.id, len(frame))
