@@ -1,5 +1,5 @@
 """
-SQLAlchemy ORM models for VERIDEX metadata persistence.
+SQLAlchemy ORM models for Veridex metadata persistence.
 
 Covers:
   - Projects
@@ -50,7 +50,9 @@ class Project(Base):
 
     # Relationships
     datasets: Mapped[list[Dataset]] = relationship("Dataset", back_populates="project", cascade="all, delete-orphan")
-    reports: Mapped[list[ReportModel]] = relationship("ReportModel", back_populates="project", cascade="all, delete-orphan")
+    reports: Mapped[list[ReportModel]] = relationship(
+        "ReportModel", back_populates="project", cascade="all, delete-orphan"
+    )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -68,7 +70,9 @@ class Dataset(Base):
     __tablename__ = "datasets"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_gen_uuid)
-    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_type: Mapped[str] = mapped_column(String(32), nullable=False)  # csv, xlsx, etc.
     s3_key: Mapped[str] = mapped_column(String(512), nullable=False)
@@ -123,7 +127,9 @@ class DatasetColumn(Base):
     __tablename__ = "dataset_columns"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_gen_uuid)
-    dataset_id: Mapped[str] = mapped_column(String(36), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    dataset_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     physical_type: Mapped[str] = mapped_column(String(64), nullable=False)  # int64, float64, object, etc.
     semantic_type: Mapped[str] = mapped_column(
@@ -155,10 +161,16 @@ class AnalysisRun(Base):
     __tablename__ = "analysis_runs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_gen_uuid)
-    dataset_id: Mapped[str] = mapped_column(String(36), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    dataset_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     question: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="PENDING", nullable=False, index=True)  # PENDING, COMPLETED, FAILED
-    scope: Mapped[str] = mapped_column(String(32), default="in_scope", nullable=False)  # in_scope, ambiguous, out_of_scope, unsafe
+    status: Mapped[str] = mapped_column(
+        String(32), default="PENDING", nullable=False, index=True
+    )  # PENDING, COMPLETED, FAILED
+    scope: Mapped[str] = mapped_column(
+        String(32), default="in_scope", nullable=False
+    )  # in_scope, ambiguous, out_of_scope, unsafe
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utc_now, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -241,6 +253,10 @@ class AnalysisResultModel(Base):
     metrics_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     insight_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     chart_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Everything else the UI needs to rebuild the analysis: plan, result
+    # columns, follow-ups, clarification options, notes, warnings, timings and
+    # the user-facing status message. See app/services/analysis.py.
+    details_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     # Relationships
     analysis_run: Mapped[AnalysisRun] = relationship("AnalysisRun", back_populates="results")

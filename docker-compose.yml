@@ -1,34 +1,20 @@
 services:
-  api:
+  veridex:
     build: .
+    image: veridex:latest
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "${PORT:-8000}:8000"
     environment:
-      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
-      - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - LLM_MODEL=${LLM_MODEL:-llama-3.3-70b-versatile}
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://localhost:11434}
-      - DATABASE_BACKEND=${DATABASE_BACKEND:-sqlite}
-      - MAX_RESULT_ROWS=${MAX_RESULT_ROWS:-1000}
-      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-50}
-      - SESSION_TTL_MINUTES=${SESSION_TTL_MINUTES:-120}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_MODEL: ${LLM_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - veridex-data:/app/data
+    restart: unless-stopped
 
-  frontend:
-    build: .
-    command: ["streamlit", "run", "frontend/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501"]
-    ports:
-      - "${FRONTEND_PORT:-8501}:8501"
-    environment:
-      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
-      - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - LLM_MODEL=${LLM_MODEL:-llama-3.3-70b-versatile}
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://localhost:11434}
-      - DATABASE_BACKEND=${DATABASE_BACKEND:-sqlite}
-      - MAX_RESULT_ROWS=${MAX_RESULT_ROWS:-1000}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - API_BASE_URL=http://api:8000
-    depends_on:
-      - api
+volumes:
+  veridex-data:

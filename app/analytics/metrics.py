@@ -6,14 +6,10 @@ do I need", and this module answers "what do those rows mean". This split
 means metrics can be unit-tested against known DataFrames with known
 expected outputs, independent of the LLM and the SQL layer entirely.
 
-IMPORTANT (fixed in round 2): earlier versions of this module assumed the
-aggregated column was always literally named "value". That broke the moment
-a real LLM (or a improved mock) named its output column something
-human-readable like `total_revenue`. Metric identity is now always passed
-in explicitly via `metric_alias`, computed by `compute_metric_alias()` from
-the same (aggregation, metric_column) pair the SQL generator used -- so the
-column name the query actually returns and the column name this module
-looks for can never drift apart.
+The aggregated column is never guessed: its name is passed in as
+`metric_alias`, computed by `compute_metric_alias()` from the same
+(aggregation, metric_column) pair the SQL generator used, so the column the
+query returns and the column this module reads can never drift apart.
 """
 
 from __future__ import annotations
@@ -108,12 +104,35 @@ def compute_result_metrics(
             top_row = result.loc[values.idxmax()]
             metrics["top_entry"] = str(top_row[label_col])
             metrics["top_value"] = _clean_number(values.max())
+            bottom_row = result.loc[values.idxmin()]
+            metrics["bottom_entry"] = str(bottom_row[label_col])
+            metrics["bottom_value"] = _clean_number(values.min())
 
             if has_period and not has_dimension:
                 metrics["trend_direction"] = _trend_direction(values)
                 metrics["period_over_period_change_pct"] = _period_over_period_pct(values)
+                metrics.update(_first_last(result, period_column, metric_alias))
 
     return metrics
+
+
+def _first_last(result: pd.DataFrame, period_column: str, metric_alias: str) -> dict:
+    """First and last observed period of a time series, and the overall change between them."""
+    ordered = result.assign(_v=pd.to_numeric(result[metric_alias], errors="coerce")).dropna(subset=["_v"])
+    ordered = ordered.sort_values(period_column)
+    if len(ordered) < 2:
+        return {}
+    first, last = ordered.iloc[0], ordered.iloc[-1]
+    first_value, last_value = float(first["_v"]), float(last["_v"])
+    change = round((last_value - first_value) / first_value * 100, 2) if first_value else None
+    return {
+        "first_period": str(first[period_column]),
+        "first_value": _clean_number(first_value),
+        "last_period": str(last[period_column]),
+        "last_value": _clean_number(last_value),
+        "overall_change_pct": change,
+        "period_count": int(len(ordered)),
+    }
 
 
 def _per_dimension_trend(result: pd.DataFrame, dimension_column: str, period_column: str, metric_alias: str) -> dict:

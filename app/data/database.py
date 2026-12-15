@@ -1,10 +1,8 @@
 """
 Analytical database layer.
 
-Design choice vs. the reference project: instead of a fixed SQLAlchemy ORM
-schema seeded with one synthetic dataset, DataPilot AI is CSV-first --
-a user uploads an arbitrary business CSV and it becomes a table in an
-in-process analytical database. This means the schema is not known in
+Veridex is file-first: a user uploads an arbitrary business CSV or Excel
+file and it becomes a table in an in-process analytical database. This means the schema is not known in
 advance, so schema introspection (`describe_schema`) is a first-class
 operation used by both the SQL validator and the prompt builder.
 
@@ -18,18 +16,15 @@ Two backends are supported behind one small interface:
 The connection is opened read-only for querying (see `AnalyticalDatabase.query`)
 so that even a validated-but-unexpected statement cannot mutate data.
 
-THREAD SAFETY (round 3): Streamlit reruns a script's code path on every
-interaction, and depending on version/configuration, callbacks and reruns
-are not guaranteed to execute on the exact same OS thread that created a
-given object. A single long-lived sqlite3.Connection captured once (the
-original design here) breaks the moment it's touched from a different
-thread than the one that created it:
+THREAD SAFETY: the API runs synchronous endpoints on a thread pool, so the
+same dataset can be queried from different threads. A single long-lived
+sqlite3.Connection breaks the moment it's touched from a thread other than
+the one that created it:
 
     ProgrammingError: SQLite objects created in a thread can only be used
     in that same thread.
 
-Alternatives considered (see also README "Database/thread/session
-reliability" for the write-up):
+Alternatives considered:
   1. `check_same_thread=False` on a single shared connection. Silences the
      error, but doesn't make concurrent access actually safe -- SQLite
      connections are not free-threaded, so two threads touching the same
@@ -53,17 +48,15 @@ reliability" for the write-up):
      (see tests/test_database_thread_safety.py) -- SQLite's own file
      locking serializes them if it ever matters.
   4. A per-session connection pool / persistent worker thread. Rejected as
-     unnecessary complexity for this app's access pattern (one dataset,
-     mostly-sequential reads) -- see README "Known limitations" for when
-     this would become worth revisiting (concurrent writes, very large
-     files, high query volume).
+     unnecessary complexity for this app's access pattern (load once, then
+     read-only queries). Worth revisiting for concurrent writes, very large
+     files or high query volume.
 
 The plain `:memory:` mode (a single held-open connection) is KEPT as the
 default for `AnalyticalDatabase(...)` because it's what the test suite,
 the evaluation harness, and the CLI demo want: fast, single-threaded,
-automatically cleaned up, no temp files left behind. It is NOT what the
-Streamlit app or the FastAPI backend should use for a live user session --
-they should call `AnalyticalDatabase.create_session_database()` instead,
+automatically cleaned up, no temp files left behind. The API instead uses
+`AnalyticalDatabase.create_session_database()` (see app/services/runtime.py),
 which returns a thread-safe, file-backed instance whose temp file is
 cleaned up by `close()`.
 """
@@ -107,8 +100,7 @@ class AnalyticalDatabase:
         use only in single-threaded contexts (tests, CLI, eval).
       - `AnalyticalDatabase.create_session_database()`: file-backed,
         thread-safe (a fresh connection is opened and closed for every
-        operation). Use this for Streamlit/API sessions -- see the module
-        docstring above for why.
+        operation). Use this from the API -- see the module docstring for why.
     """
 
     def __init__(self, backend: str = "sqlite", path: str = ":memory:", thread_safe: bool = False):
@@ -141,15 +133,13 @@ class AnalyticalDatabase:
 
     @classmethod
     def create_session_database(cls, backend: str = "sqlite") -> AnalyticalDatabase:
-        """Create a thread-safe, file-backed database suitable for one
-        Streamlit/API session. Each call gets its OWN unique temp file --
-        this is also the session-isolation mechanism (see README
-        'Multi-user and session isolation'): two sessions never share a
-        path, so one user's data cannot appear via a stale shared
-        connection or cache key collision. Call `.close()` when the
-        session ends to delete the temp file."""
+        """Create a thread-safe, file-backed database for one dataset.
+
+        Each call gets its own unique temp file, so two datasets can never
+        share a path, connection or cache key. Call `.close()` when done to
+        delete the temp file."""
         suffix = ".duckdb" if backend == "duckdb" else ".sqlite3"
-        fd, path = tempfile.mkstemp(suffix=suffix, prefix="datapilot_session_")
+        fd, path = tempfile.mkstemp(suffix=suffix, prefix="veridex_dataset_")
         os.close(fd)
         instance = cls(backend=backend, path=path, thread_safe=(backend == "sqlite"))
         instance._owns_temp_file = True

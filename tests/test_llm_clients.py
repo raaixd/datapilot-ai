@@ -77,11 +77,14 @@ class TestFallbackLLMClient:
         primary = AlwaysFailsClient()
         fallback = AlwaysSucceedsClient()
         client = FallbackLLMClient(primary=primary, fallback=fallback)
+
         # Replace fallback to return a distinct string
         class DistinctFallback:
             provider_name = "distinct_fallback"
+
             def complete(self, s, u):
                 return "success from fallback"
+
         client._fallback = DistinctFallback()
         result = client.complete("system", "user")
         assert result == "success from fallback"
@@ -177,6 +180,7 @@ class TestGeminiClientConstruction:
         import builtins
 
         from app.llm.gemini_client import GeminiLLMClient
+
         real_import = builtins.__import__
 
         def _mock_import(name, *args, **kwargs):
@@ -216,6 +220,7 @@ class TestFactory:
         # Temporarily override LLM_PROVIDER via environment isn't possible with frozen
         # dataclass; test the factory directly.
         from app.llm.factory import _build_single_provider
+
         settings = Settings()
         with pytest.raises(ValueError, match="Unknown LLM provider"):
             _build_single_provider("nonexistent_provider", settings)
@@ -239,6 +244,7 @@ class TestFactory:
         from app.core.config import Settings
         from app.llm.factory import build_llm_client_with_fallback
         from app.llm.mock_client import MockLLMClient
+
         settings = dataclasses.replace(
             Settings(),
             primary_llm_provider="mock",

@@ -2,7 +2,7 @@
 Database session and connection management.
 
 Supports both SQLite (local development / testing) and PostgreSQL (AWS RDS).
-Configured from Settings.database_url (defaults to sqlite:///data/datapilot_meta.db).
+Configured from Settings.database_url (defaults to sqlite:///data/veridex_meta.db).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
@@ -93,14 +93,35 @@ def get_session_factory(engine: Engine | None = None) -> sessionmaker[Session]:
     return _SessionFactory
 
 
+# Columns added after the initial schema. `create_all` only creates missing
+# tables, so a local SQLite file created by an older version would otherwise
+# lack these. Production databases are upgraded with Alembic instead.
+_ADDITIVE_COLUMNS: dict[str, dict[str, str]] = {
+    "analysis_results": {"details_json": "JSON"},
+}
+
+
 def init_db(engine: Engine | None = None) -> None:
-    """Initialize the database schema (create all tables)."""
+    """Create any missing tables (and additive columns) in the metadata database."""
     eng = engine or get_engine()
-    # Import models to ensure they are registered with Base.metadata
-    import app.db.models  # noqa: F401
+    import app.db.models  # noqa: F401  (registers models on Base.metadata)
 
     Base.metadata.create_all(bind=eng)
+    _add_missing_columns(eng)
     logger.info("Initialized database tables with bind=%s", eng.url)
+
+
+def _add_missing_columns(eng: Engine) -> None:
+    inspector = inspect(eng)
+    for table, columns in _ADDITIVE_COLUMNS.items():
+        if not inspector.has_table(table):
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        for name, ddl_type in columns.items():
+            if name not in existing:
+                with eng.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl_type}"))
+                logger.info("Added missing column %s.%s", table, name)
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -3,6 +3,7 @@ import unittest
 import pandas as pd
 
 from app.agents.orchestrator import Orchestrator
+from app.core.formatting import format_number
 from app.data.database import AnalyticalDatabase
 from app.data.profiler import DataProfiler
 from app.llm.mock_client import MockLLMClient
@@ -68,7 +69,7 @@ class TestOrchestrator(unittest.TestCase):
         # so a fabricated number cannot appear in the insight text.
         result = self.orchestrator.analyze("What is the total revenue?")
         self.assertTrue(result.success)
-        self.assertIn(str(result.metrics["total_revenue"]), result.insight)
+        self.assertIn(format_number(result.metrics["total_revenue"]), result.insight)
 
     def test_repeated_identical_queries_are_consistent(self):
         first = self.orchestrator.analyze("What is the total revenue by region?")

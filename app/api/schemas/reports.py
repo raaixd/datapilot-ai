@@ -6,19 +6,27 @@ from pydantic import BaseModel, Field
 
 
 class ReportCreateRequest(BaseModel):
-    dataset_id: str = Field(..., description="Target dataset ID for the report")
-    project_id: str | None = Field(None, description="Optional associated project ID")
-    title: str | None = Field(None, description="Custom report title")
-    analysis_ids: list[str] = Field(default_factory=list, description="IDs of analyses to include")
+    dataset_id: str
+    title: str | None = Field(None, max_length=200)
+    analysis_ids: list[str] = Field(default_factory=list, description="Analyses to include; default: all completed")
 
 
-class ReportResponse(BaseModel):
+class ReportSummary(BaseModel):
     id: str
     title: str
-    project_id: str | None = None
-    dataset_id: str | None = None
+    project_id: str
+    dataset_id: str
+    dataset_name: str | None = None
     summary: str | None = None
-    s3_key: str | None = None
-    content: dict[str, Any] | None = None
-    markdown: str | None = None
+    analysis_count: int = 0
     created_at: str
+
+
+class Report(ReportSummary):
+    markdown: str
+    content: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportList(BaseModel):
+    reports: list[ReportSummary]
+    total: int

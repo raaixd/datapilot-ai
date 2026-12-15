@@ -91,7 +91,9 @@ def lambda_handler(event: dict[str, Any] | Any, context: Any = None) -> dict[str
                 bucket = bucket_info.get("name")
 
                 if not bucket or not key:
-                    results.append({"status": "FAILED", "error": "Missing bucket or key", "error_code": "MISSING_BUCKET_OR_KEY"})
+                    results.append(
+                        {"status": "FAILED", "error": "Missing bucket or key", "error_code": "MISSING_BUCKET_OR_KEY"}
+                    )
                     continue
 
                 try:
@@ -121,7 +123,9 @@ def lambda_handler(event: dict[str, Any] | Any, context: Any = None) -> dict[str
                         key,
                         str(exc),
                     )
-                    results.append({"key": key, "status": "FAILED", "error": str(exc), "error_code": "PROCESSING_ERROR"})
+                    results.append(
+                        {"key": key, "status": "FAILED", "error": str(exc), "error_code": "PROCESSING_ERROR"}
+                    )
             else:
                 logger.info('{"event": "skipped_non_s3_record", "source": "%s"}', record.get("eventSource"))
 
@@ -133,7 +137,9 @@ def lambda_handler(event: dict[str, Any] | Any, context: Any = None) -> dict[str
         if not project_id or not dataset_id:
             return {
                 "statusCode": 400,
-                "body": json.dumps({"error": "project_id and dataset_id must be non-empty strings", "error_code": "INVALID_PARAMETERS"}),
+                "body": json.dumps(
+                    {"error": "project_id and dataset_id must be non-empty strings", "error_code": "INVALID_PARAMETERS"}
+                ),
             }
 
         logger.info(
@@ -162,10 +168,12 @@ def lambda_handler(event: dict[str, Any] | Any, context: Any = None) -> dict[str
         logger.warning('{"event": "unrecognized_event_payload", "keys": %s}', list(event.keys()))
         return {
             "statusCode": 400,
-            "body": json.dumps({
-                "error": "Unrecognized event format. Expected S3 notification or project_id/dataset_id.",
-                "error_code": "UNRECOGNIZED_EVENT",
-            }),
+            "body": json.dumps(
+                {
+                    "error": "Unrecognized event format. Expected S3 notification or project_id/dataset_id.",
+                    "error_code": "UNRECOGNIZED_EVENT",
+                }
+            ),
         }
 
     return {

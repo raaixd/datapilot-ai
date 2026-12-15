@@ -85,7 +85,9 @@ def _tokenize(name: str) -> set[str]:
 class SemanticColumn:
     name: str
     physical_type: str
-    semantic_type: str  # currency | percentage | identifier | categorical | datetime | numeric | text | boolean | unknown
+    semantic_type: (
+        str  # currency | percentage | identifier | categorical | datetime | numeric | text | boolean | unknown
+    )
     nullable: bool
     description: str
     statistics: dict[str, Any] = field(default_factory=dict)
@@ -252,7 +254,10 @@ class SemanticSchemaGenerator:
             elif (
                 pd.api.types.is_bool_dtype(series)
                 or (cp and cp.inferred_type == "boolean")
-                or (distinct_count == 2 and set(series.dropna().unique()).issubset({0, 1, "0", "1", "true", "false", "True", "False"}))
+                or (
+                    distinct_count == 2
+                    and set(series.dropna().unique()).issubset({0, 1, "0", "1", "true", "false", "True", "False"})
+                )
             ):
                 semantic_type = "boolean"
                 description_parts.append("Binary boolean flag")

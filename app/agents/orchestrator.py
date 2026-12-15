@@ -29,11 +29,14 @@ from typing import Any
 import pandas as pd
 
 from app.agents.planner import AnalysisPlan, AnalysisPlanner
+from app.agents.question_templates import follow_up_questions
 from app.agents.scope_classifier import ScopeResult, classify_scope
 from app.agents.sql_generator import SQLGenerator
 from app.agents.sql_validator import validate_sql
 from app.analytics.metrics import compute_result_metrics
 from app.core.config import Settings, get_settings
+from app.core.formatting import format_number
+from app.core.serialization import dataframe_records, to_json_safe
 from app.data.database import AnalyticalDatabase
 from app.data.profiler import DataProfile, DataQualityWarning
 from app.llm.base import LLMClient
@@ -41,6 +44,10 @@ from app.llm.prompts import INSIGHT_SYSTEM_PROMPT, build_insight_user_prompt
 from app.visualization.grounded_charts import validate_and_select_chart
 
 logger = logging.getLogger(__name__)
+
+# Rows of a result kept on the AnalysisResult for display and persistence.
+# Metrics are always computed over the full result, not this preview.
+PREVIEW_ROW_LIMIT = 500
 
 
 def classify_db_error(error: Exception | str) -> str:
@@ -65,9 +72,11 @@ def classify_db_error(error: Exception | str) -> str:
         return "no_such_table"
     if any(k in msg for k in ("group by", "misuse of aggregate", "aggregate function", "must appear in the group by")):
         return "aggregation_error"
-    if any(k in msg for k in ("syntax error", "parser error", "parse error", "near \"", "unexpected")):
+    if any(k in msg for k in ("syntax error", "parser error", "parse error", 'near "', "unexpected")):
         return "syntax_error"
-    if any(k in msg for k in ("mismatch", "conversion error", "incompatible types", "cannot cast", "could not convert")):
+    if any(
+        k in msg for k in ("mismatch", "conversion error", "incompatible types", "cannot cast", "could not convert")
+    ):
         return "type_mismatch"
     return "unknown_error"
 
@@ -108,6 +117,8 @@ class AnalysisResult:
     sql_execution_time_ms: int = 0
     llm_latency_ms: int = 0
     total_latency_ms: int = 0
+    result_columns: list[str] = field(default_factory=list)  # column order of the result set
+    result_row_count: int = 0  # rows in the full result; result_preview may be truncated
 
 
 class Orchestrator:
@@ -123,7 +134,9 @@ class Orchestrator:
         self._sql_generator = SQLGenerator(llm_client)
         self._llm = llm_client
         self._max_result_rows = max_result_rows
-        self._llm_provider = (settings or get_settings()).llm_provider
+        settings = settings or get_settings()
+        self._llm_provider = settings.llm_provider
+        self._max_repair_attempts = max(0, settings.max_sql_repair_attempts)
 
     def analyze(
         self,
@@ -262,7 +275,7 @@ class Orchestrator:
 
         current_sql = validation.safe_sql
         result_df = None
-        retries_remaining = 2
+        retries_remaining = self._max_repair_attempts
         retry_count = 0
         correction_history: list[dict] = []
         last_error = None
@@ -279,12 +292,14 @@ class Orchestrator:
                 last_error = exc
                 sql_error_type = classify_db_error(exc)
                 logger.warning("Query execution failed (attempt %d, type=%s): %s", retry_count + 1, sql_error_type, exc)
-                correction_history.append({
-                    "attempt": retry_count + 1,
-                    "sql": current_sql,
-                    "error": str(exc),
-                    "error_type": sql_error_type,
-                })
+                correction_history.append(
+                    {
+                        "attempt": retry_count + 1,
+                        "sql": current_sql,
+                        "error": str(exc),
+                        "error_type": sql_error_type,
+                    }
+                )
                 if retries_remaining <= 0:
                     break
                 retries_remaining -= 1
@@ -365,7 +380,7 @@ class Orchestrator:
             insight = self._narrate(question, validation.safe_sql, result_df, metrics)
             total_llm_time_ms += int((time.perf_counter() - t_llm0) * 1000)
 
-        follow_ups = _default_follow_ups(plan)
+        follow_ups = _default_follow_ups(plan, schema)
         notes = [scope_result.unsupported_action_note] if scope_result.unsupported_action_note else []
 
         # Grounded chart selection
@@ -383,7 +398,9 @@ class Orchestrator:
             success=True,
             plan=plan,
             sql=validation.safe_sql,
-            result_preview=result_df.head(20).to_dict(orient="records"),
+            result_preview=dataframe_records(result_df, PREVIEW_ROW_LIMIT),
+            result_columns=[str(c) for c in result_df.columns],
+            result_row_count=len(result_df),
             metrics=metrics,
             insight=insight,
             chart_type=chart_type,
@@ -422,27 +439,43 @@ class Orchestrator:
             )
 
         if plan.intent == "missing_data":
-            missing_cols = [c for c in data_profile.columns if c.null_count > 0]
-            insight = (
-                f"{len(missing_cols)} of {data_profile.column_count} column(s) have missing values."
-                if missing_cols
-                else "No missing values were found in any column."
+            missing_cols = sorted(
+                (c for c in data_profile.columns if c.null_count > 0), key=lambda c: c.null_count, reverse=True
             )
+            total_missing = sum(c.null_count for c in missing_cols)
+            if missing_cols:
+                worst = missing_cols[0]
+                verb = "has" if len(missing_cols) == 1 else "have"
+                insight = (
+                    f"{len(missing_cols)} of {data_profile.column_count} columns {verb} missing values, "
+                    f"{total_missing:,} empty cells in total. '{worst.name}' is the most affected, "
+                    f"with {worst.null_count:,} missing ({worst.null_pct:.1f}% of rows)."
+                )
+            else:
+                insight = f"No missing values: all {data_profile.column_count} columns are fully populated."
             metrics = {
                 "columns_with_missing_values": len(missing_cols),
-                "total_missing_cells": sum(c.null_count for c in missing_cols),
+                "total_missing_cells": total_missing,
             }
             preview = [{"column": c.name, "null_count": c.null_count, "null_pct": c.null_pct} for c in missing_cols]
+            follow_ups = ["Are there any duplicate rows?"]
         elif plan.intent == "duplicate_analysis":
+            dupes = data_profile.duplicate_row_count
+            pct = (dupes / data_profile.row_count * 100) if data_profile.row_count else 0.0
             insight = (
-                f"{data_profile.duplicate_row_count} duplicate row(s) found out of {data_profile.row_count}."
-                if data_profile.duplicate_row_count
-                else "No duplicate rows were found."
+                f"{dupes:,} of {data_profile.row_count:,} rows ({pct:.1f}%) are exact duplicates of another row."
+                if dupes
+                else f"No duplicate rows: all {data_profile.row_count:,} rows are distinct."
             )
-            metrics = {"duplicate_row_count": data_profile.duplicate_row_count, "row_count": data_profile.row_count}
+            metrics = {"duplicate_row_count": dupes, "row_count": data_profile.row_count}
             preview = []
+            follow_ups = ["Which columns have missing values?"]
         else:  # descriptive_stats
-            insight = f"'{data_profile.row_count}' rows across {data_profile.column_count} columns."
+            numeric = sum(1 for c in data_profile.columns if c.mean is not None)
+            insight = (
+                f"The dataset has {data_profile.row_count:,} rows across {data_profile.column_count} columns, "
+                f"{numeric} of them numeric."
+            )
             metrics = {"row_count": data_profile.row_count, "column_count": data_profile.column_count}
             preview = [
                 {
@@ -455,6 +488,7 @@ class Orchestrator:
                 }
                 for c in data_profile.columns
             ]
+            follow_ups = ["Which columns have missing values?"]
 
         notes = [scope_result.unsupported_action_note] if scope_result and scope_result.unsupported_action_note else []
         return AnalysisResult(
@@ -462,12 +496,14 @@ class Orchestrator:
             success=True,
             plan=plan,
             sql=None,
-            result_preview=preview,
+            result_preview=to_json_safe(preview),
+            result_columns=list(preview[0].keys()) if preview else [],
+            result_row_count=len(preview),
             metrics=metrics,
             insight=insight,
             chart_type="table",
             data_quality_warnings=warnings,
-            follow_up_questions=["Would you like to see this broken down by column or category?"],
+            follow_up_questions=follow_ups,
             llm_provider=self._llm_provider,
             scope="in_scope",
             notes=notes,
@@ -576,13 +612,18 @@ class Orchestrator:
             "z_threshold": z_threshold,
             "row_count": data_profile.row_count,
         }
-        insight = (
-            f"No values in '{plan.metric_column}' fall more than {z_threshold:g} standard deviations from "
-            f"the mean ({column_profile.mean:g}) -- nothing unusual detected."
-            if count == 0
-            else f"Found {count} row(s) where '{plan.metric_column}' is more than {z_threshold:g} standard "
-            f"deviations from the mean ({column_profile.mean:g}, std {column_profile.std:g})."
-        )
+        mean, std = format_number(column_profile.mean), format_number(column_profile.std)
+        if count == 0:
+            insight = (
+                f"Nothing unusual: no '{plan.metric_column}' value is more than {z_threshold:g} standard "
+                f"deviations from the mean of {mean}."
+            )
+        else:
+            share = count / data_profile.row_count * 100 if data_profile.row_count else 0.0
+            insight = (
+                f"{count:,} of {data_profile.row_count:,} rows ({share:.1f}%) have a '{plan.metric_column}' value "
+                f"more than {z_threshold:g} standard deviations from the mean of {mean} (standard deviation {std})."
+            )
         notes = [scope_result.unsupported_action_note] if scope_result and scope_result.unsupported_action_note else []
 
         return AnalysisResult(
@@ -590,12 +631,14 @@ class Orchestrator:
             success=True,
             plan=plan,
             sql=validation.safe_sql,
-            result_preview=result_df.head(20).to_dict(orient="records"),
+            result_preview=dataframe_records(result_df, PREVIEW_ROW_LIMIT),
+            result_columns=[str(c) for c in result_df.columns],
+            result_row_count=len(result_df),
             metrics=metrics,
             insight=insight,
             chart_type="table",
             data_quality_warnings=warnings,
-            follow_up_questions=[f"What do these {plan.metric_column} outliers have in common?"],
+            follow_up_questions=_default_follow_ups(plan, schema),
             validation_warnings=validation.warnings,
             llm_provider=self._llm_provider,
             scope="in_scope",
@@ -656,20 +699,6 @@ class Orchestrator:
         return _clean_insight(raw)
 
 
-def _default_follow_ups(plan: AnalysisPlan) -> list[str]:
-    metric = plan.metric_column or "this metric"
-    if plan.intent in ("trend", "trend_by_dimension", "percentage_change"):
-        return [
-            f"What drove the biggest month-over-month change in {metric}?",
-            "How does this compare to the same period last year?",
-        ]
-    if plan.intent == "ranking":
-        return [
-            f"What does the trend for the top entry's {metric} look like over time?",
-            f"How concentrated is {metric} among the top few?",
-        ]
-    if plan.intent == "grouped_comparison":
-        return [f"Which of these groups grew the fastest in {metric}?"]
-    if plan.intent == "aggregation":
-        return [f"How does {metric} break down by category?", f"How has {metric} changed over time?"]
-    return ["Would you like to see this broken down by another dimension?"]
+def _default_follow_ups(plan: AnalysisPlan, schema: dict | None = None) -> list[str]:
+    table = (schema or {}).get(plan.table) if plan.table else None
+    return follow_up_questions(plan.intent, plan.metric_column, plan.dimension_column, table)

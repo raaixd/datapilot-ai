@@ -63,8 +63,7 @@ def _build_single_provider(provider: str, settings: Settings) -> LLMClient:
         return OllamaLLMClient(base_url=settings.ollama_base_url, model=settings.llm_model)
 
     raise ValueError(
-        f"Unknown LLM provider '{provider}'. "
-        "Valid options: 'mock', 'gemini', 'groq', 'anthropic', 'ollama'."
+        f"Unknown LLM provider '{provider}'. Valid options: 'mock', 'gemini', 'groq', 'anthropic', 'ollama'."
     )
 
 
@@ -122,4 +121,3 @@ def build_llm_client_with_fallback(settings: Settings | None = None) -> LLMClien
 
     logger.info("LLM: primary=%s fallback=%s", primary_name, fallback_name)
     return FallbackLLMClient(primary=primary, fallback=fallback)
-

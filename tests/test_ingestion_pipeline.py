@@ -136,4 +136,8 @@ class TestIngestionPipeline:
 
         assert dataset.processing_status == "FAILED"
         assert dataset.processing_error is not None
-        assert "error" in dataset.processing_error.lower() or "zip" in dataset.processing_error.lower() or "invalid" in dataset.processing_error.lower()
+        assert (
+            "error" in dataset.processing_error.lower()
+            or "zip" in dataset.processing_error.lower()
+            or "invalid" in dataset.processing_error.lower()
+        )

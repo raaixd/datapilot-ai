@@ -108,8 +108,7 @@ def _extract_cte_names(sql: str) -> set[str]:
     scans the entire SQL text, including inside the parentheses, so a CTE
     that itself selects from a nonexistent table is still caught.
 
-    This is a regex-based heuristic, not a full SQL parser (none was
-    installable offline in this project's dev environment -- see README).
+    This is a regex-based heuristic, not a full SQL parser.
     It handles the common case (one or more top-level CTEs before the final
     SELECT) and will not correctly handle deeply nested or exotic CTE
     syntax; that tradeoff is documented rather than silently assumed."""

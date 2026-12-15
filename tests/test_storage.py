@@ -93,6 +93,7 @@ class TestObjectExists:
 
     def test_directory_not_counted_as_object(self, store, tmp_path):
         import os
+
         os.makedirs(tmp_path / "storage" / "dir")
         assert not store.object_exists("dir")
 
@@ -187,6 +188,7 @@ class TestStorageFactory:
     def test_s3_mode_without_bucket_raises(self, tmp_path):
         """S3StorageBackend raises at construction without a bucket name."""
         from app.storage.s3_storage import S3StorageBackend
+
         with pytest.raises(ValueError, match="AWS_S3_BUCKET"):
             S3StorageBackend(bucket="")
 

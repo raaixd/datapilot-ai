@@ -1,211 +1,165 @@
-"""
-Reports API router.
-"""
+"""Reports: compile a dataset's answered questions into a shareable document."""
 
 from __future__ import annotations
 
 import json
 import logging
+import re
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.agents.orchestrator import AnalysisResult
-from app.api.schemas.reports import ReportCreateRequest, ReportResponse
-from app.data.loader import load_tabular_file
-from app.data.profiler import DataProfiler
-from app.data.semantic_schema import extract_semantic_schema
+from app.api.routers.datasets import get_dataset_or_404
+from app.api.schemas.reports import Report, ReportCreateRequest, ReportList
+from app.api.serializers import report_summary_payload
+from app.db.models import ReportModel
 from app.db.repositories.analysis_repo import AnalysisRepository
-from app.db.repositories.dataset_repo import DatasetRepository
 from app.db.repositories.project_repo import ProjectRepository
 from app.db.repositories.report_repo import ReportRepository
 from app.db.session import get_db
 from app.reports.analytical_report import AnalyticalReport, generate_analytical_report
+from app.reports.pdf_export import render_report_pdf
+from app.services.analysis import to_analysis_result, to_payload
+from app.services.cleanup import delete_report_objects
+from app.services.runtime import DatasetUnavailableError, runtime_cache
 from app.storage.factory import build_storage_backend_from_settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["reports"])
 
+_MAX_REPORT_ANALYSES = 50
 
-@router.post("/reports", response_model=ReportResponse, status_code=status.HTTP_201_CREATED)
-def create_report(
-    payload: ReportCreateRequest,
-    db: Session = Depends(get_db),
-) -> ReportResponse:
-    dataset_repo = DatasetRepository(db)
-    dataset = dataset_repo.get_dataset(payload.dataset_id)
-    if not dataset:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Dataset '{payload.dataset_id}' not found.",
-        )
 
-    project_id = payload.project_id or dataset.project_id
-    project_repo = ProjectRepository(db)
-    project = project_repo.get_project(project_id) if project_id else None
-    project_name = project.name if project else "Default Project"
+def _get_report_or_404(db: Session, report_id: str) -> ReportModel:
+    report = ReportRepository(db).get_report(report_id)
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    return report
 
-    storage = build_storage_backend_from_settings()
 
-    profile = None
-    semantic_schema = None
+def _analytical_report(report: ReportModel) -> AnalyticalReport:
+    return AnalyticalReport.from_dict(report.content_json or {}, fallback_title=report.title)
 
-    if dataset.s3_key and storage.object_exists(dataset.s3_key):
-        try:
-            file_bytes = storage.get_object(dataset.s3_key)
-            df = load_tabular_file(file_bytes, dataset.filename)
-            profiler = DataProfiler()
-            profile = profiler.profile(df, dataset_name=dataset.filename)
-            semantic_schema = extract_semantic_schema(df, profile, dataset_id=dataset.id)
-        except Exception as exc:
-            logger.warning("Could not load dataframe for profiling report: %s", exc)
 
-    # Collect analysis results
+def _report_payload(report: ReportModel) -> Report:
+    return Report(
+        **report_summary_payload(report),
+        markdown=_analytical_report(report).to_markdown(),
+        content=report.content_json or {},
+    )
+
+
+@router.post("/reports", response_model=Report, status_code=status.HTTP_201_CREATED)
+def create_report(payload: ReportCreateRequest, db: Session = Depends(get_db)) -> Report:
+    dataset = get_dataset_or_404(db, payload.dataset_id)
+    project = ProjectRepository(db).get_project(dataset.project_id)
+
     analysis_repo = AnalysisRepository(db)
-    analysis_results: list[AnalysisResult] = []
-
-    target_runs = []
     if payload.analysis_ids:
-        for aid in payload.analysis_ids:
-            run = analysis_repo.get_analysis_run(aid)
-            if run:
-                target_runs.append(run)
-    else:
-        target_runs = analysis_repo.list_analysis_runs(dataset_id=dataset.id, limit=20)
-
-    for run in target_runs:
-        query = run.queries[0] if run.queries else None
-        res = run.result
-        analysis_results.append(
-            AnalysisResult(
-                question=run.question,
-                sql=query.sql if query else "",
-                success=run.status == "COMPLETED",
-                insight=res.insight_text if res else "",
-                chart_type=res.chart_type if res else None,
-                metrics=res.metrics_json if res else {},
-                error=None if run.status == "COMPLETED" else run.status,
-                retry_count=query.repair_count if query else 0,
-                sql_execution_time_ms=query.execution_time_ms if query else 0,
-                total_latency_ms=run.latency_ms or 0,
+        runs = [analysis_repo.get_analysis_run(aid) for aid in payload.analysis_ids]
+        missing = [aid for aid, run in zip(payload.analysis_ids, runs, strict=True) if run is None]
+        if missing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="One or more analyses were not found.")
+        if any(run.dataset_id != dataset.id for run in runs):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Every analysis in a report must belong to the report's dataset.",
             )
-        )
+    else:
+        recent = analysis_repo.list_analysis_runs(dataset_id=dataset.id, limit=_MAX_REPORT_ANALYSES)
+        runs = [r for r in reversed(recent) if to_payload(r)["status"] == "completed"]
 
-    report_title = payload.title or f"Analytical Report - {dataset.filename}"
-    analytical_report = generate_analytical_report(
+    profile = semantic_schema = None
+    if dataset.processing_status == "READY":
+        try:
+            runtime = runtime_cache.get(dataset)
+            profile, semantic_schema = runtime.profile, runtime.semantic_schema
+        except DatasetUnavailableError:
+            logger.warning("Report for dataset %s compiled without a profile", dataset.id)
+
+    title = (payload.title or "").strip() or f"{dataset.filename} analysis"
+    report = generate_analytical_report(
         dataset_name=dataset.filename,
         profile=profile,
         semantic_schema=semantic_schema,
-        analysis_results=analysis_results,
-        project_name=project_name,
+        analysis_results=[to_analysis_result(r) for r in runs],
+        project_name=project.name if project else "Untitled project",
+        title=title,
     )
 
-    s3_key = f"reports/{analytical_report.report_id}.json"
+    s3_key = f"reports/{report.report_id}.json"
     try:
-        storage.put_object(
-            key=s3_key,
-            data=json.dumps(analytical_report.to_dict()).encode("utf-8"),
-            content_type="application/json",
+        build_storage_backend_from_settings().put_object(
+            key=s3_key, data=json.dumps(report.to_dict()).encode("utf-8"), content_type="application/json"
         )
-    except Exception as exc:
-        logger.warning("Failed to persist report to storage backend: %s", exc)
+    except Exception:
+        logger.warning("Failed to persist report %s to storage", report.report_id, exc_info=True)
+        s3_key = None
 
-    overview = analytical_report.sections.get("overview", {})
-    summary = overview.get("summary", "")
-
-    report_repo = ReportRepository(db)
-    db_report = report_repo.create_report(
-        report_id=analytical_report.report_id,
-        project_id=project_id or "default",
+    db_report = ReportRepository(db).create_report(
+        report_id=report.report_id,
+        project_id=dataset.project_id,
         dataset_id=dataset.id,
-        title=report_title,
-        summary=summary,
-        content=analytical_report.to_dict(),
+        title=title,
+        summary=report.sections["overview"]["summary"],
+        content=report.to_dict(),
         s3_key=s3_key,
     )
+    ProjectRepository(db).touch(dataset.project_id)
     db.commit()
     db.refresh(db_report)
-
-    return ReportResponse(
-        id=db_report.id,
-        title=db_report.title,
-        project_id=db_report.project_id,
-        dataset_id=db_report.dataset_id,
-        summary=db_report.summary,
-        s3_key=db_report.s3_key,
-        content=analytical_report.to_dict(),
-        markdown=analytical_report.to_markdown(),
-        created_at=db_report.created_at.isoformat() if db_report.created_at else "",
-    )
+    return _report_payload(db_report)
 
 
-@router.get("/reports/{report_id}", response_model=ReportResponse)
-def get_report(report_id: str, db: Session = Depends(get_db)) -> ReportResponse:
-    report_repo = ReportRepository(db)
-    db_report = report_repo.get_report(report_id)
-    if not db_report:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Report '{report_id}' not found.",
-        )
-
-    content = db_report.content_json or {}
-    markdown = None
-    if content and "sections" in content:
-        try:
-            ar = AnalyticalReport(
-                report_id=db_report.id,
-                project_name=content.get("project_name", "Project"),
-                dataset_name=content.get("dataset_name", "Dataset"),
-                generated_at=content.get("generated_at", ""),
-                sections=content.get("sections", {}),
-            )
-            markdown = ar.to_markdown()
-        except Exception:
-            markdown = None
-
-    return ReportResponse(
-        id=db_report.id,
-        title=db_report.title,
-        project_id=db_report.project_id,
-        dataset_id=db_report.dataset_id,
-        summary=db_report.summary,
-        s3_key=db_report.s3_key,
-        content=content,
-        markdown=markdown,
-        created_at=db_report.created_at.isoformat() if db_report.created_at else "",
-    )
-
-
-@router.get("/reports", response_model=list[ReportResponse])
+@router.get("/reports", response_model=ReportList)
 def list_reports(
-    project_id: str | None = Query(None, description="Filter by project ID"),
-    dataset_id: str | None = Query(None, description="Filter by dataset ID"),
-    limit: int = Query(50, ge=1, le=100),
+    project_id: str | None = Query(None),
+    dataset_id: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-) -> list[ReportResponse]:
-    report_repo = ReportRepository(db)
-    reports = report_repo.list_reports(
-        project_id=project_id,
-        dataset_id=dataset_id,
-        limit=limit,
-        offset=offset,
+) -> ReportList:
+    repo = ReportRepository(db)
+    reports = repo.list_reports(project_id=project_id, dataset_id=dataset_id, limit=limit, offset=offset)
+    return ReportList(
+        reports=[report_summary_payload(r) for r in reports],
+        total=repo.count_reports(project_id=project_id, dataset_id=dataset_id),
     )
-    result = []
-    for r in reports:
-        result.append(
-            ReportResponse(
-                id=r.id,
-                title=r.title,
-                project_id=r.project_id,
-                dataset_id=r.dataset_id,
-                summary=r.summary,
-                s3_key=r.s3_key,
-                content=r.content_json,
-                markdown=None,
-                created_at=r.created_at.isoformat() if r.created_at else "",
-            )
-        )
-    return result
+
+
+@router.get("/reports/{report_id}", response_model=Report)
+def get_report(report_id: str, db: Session = Depends(get_db)) -> Report:
+    return _report_payload(_get_report_or_404(db, report_id))
+
+
+@router.get("/reports/{report_id}/export")
+def export_report(
+    report_id: str,
+    format: Literal["md", "pdf", "json"] = Query("md"),  # noqa: A002
+    db: Session = Depends(get_db),
+) -> Response:
+    report = _get_report_or_404(db, report_id)
+    analytical = _analytical_report(report)
+    slug = re.sub(r"[^a-z0-9]+", "-", report.title.lower()).strip("-") or "report"
+    if format == "pdf":
+        body, media_type = render_report_pdf(analytical), "application/pdf"
+    elif format == "json":
+        body, media_type = json.dumps(analytical.to_dict(), indent=2).encode("utf-8"), "application/json"
+    else:
+        body, media_type = analytical.to_markdown().encode("utf-8"), "text/markdown; charset=utf-8"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{slug}.{format}"'},
+    )
+
+
+@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_report(report_id: str, db: Session = Depends(get_db)) -> Response:
+    report = _get_report_or_404(db, report_id)
+    delete_report_objects(report)
+    ReportRepository(db).delete_report(report_id)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

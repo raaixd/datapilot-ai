@@ -112,6 +112,7 @@ class StorageBackend(Protocol):
 # Key structure helpers
 # ---------------------------------------------------------------------------
 
+
 def raw_key(project_id: str, dataset_id: str, filename: str) -> str:
     """S3 key for the raw (original) uploaded file."""
     return f"raw/{project_id}/{dataset_id}/{filename}"

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
-from app.db.models import Dataset, DatasetColumn
+from app.db.models import AnalysisRun, Dataset, DatasetColumn
 from app.db.repositories.base import BaseRepository
 
 
@@ -101,6 +101,22 @@ class DatasetRepository(BaseRepository):
 
         self.session.flush()
         return created_cols
+
+    def analysis_counts(self, dataset_ids: list[str]) -> dict[str, int]:
+        if not dataset_ids:
+            return {}
+        stmt = (
+            select(AnalysisRun.dataset_id, func.count(AnalysisRun.id))
+            .where(AnalysisRun.dataset_id.in_(dataset_ids))
+            .group_by(AnalysisRun.dataset_id)
+        )
+        counts = {dataset_id: 0 for dataset_id in dataset_ids}
+        counts.update({dataset_id: int(n) for dataset_id, n in self.session.execute(stmt).all()})
+        return counts
+
+    def count_datasets(self, project_id: str) -> int:
+        stmt = select(func.count()).select_from(Dataset).where(Dataset.project_id == project_id)
+        return int(self.session.scalar(stmt) or 0)
 
     def get_columns(self, dataset_id: str) -> list[DatasetColumn]:
         stmt = select(DatasetColumn).where(DatasetColumn.dataset_id == dataset_id)

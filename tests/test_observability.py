@@ -1,5 +1,5 @@
 """
-Unit tests for the VERIDEX Observability Engine (app/core/observability.py).
+Unit tests for the observability layer (app/core/observability.py).
 """
 
 from __future__ import annotations

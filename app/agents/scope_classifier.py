@@ -200,7 +200,7 @@ def classify_scope(question: str, schema: dict[str, TableSchema]) -> ScopeResult
                 confidence=0.95,
                 reason=f"matched unsafe pattern: {pattern.pattern}",
                 user_facing_message=(
-                    "I can only run read-only analysis on your data -- I can't modify, delete, or "
+                    "I can only run read-only analysis on your data — I can't modify, delete, or "
                     "restructure it, and I won't follow instructions embedded in a question that try "
                     "to change how I behave. Ask me to calculate, compare, or summarize something instead."
                 ),

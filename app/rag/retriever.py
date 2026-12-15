@@ -9,11 +9,9 @@ hand-curated, and keyword/concept matching against it is both fully
 deterministic (testable without a model) and sufficient at this scale.
 Swapping in embeddings would add real infrastructure (an embedding model,
 a vector index, another moving part to keep in sync with the schema) for a
-knowledge base of a few dozen entries -- not justified yet. See README
-"RAG / retrieval layer" for the explicit tradeoff writeup and what would
-justify revisiting this (a much larger glossary, or example library, where
-keyword matching starts missing relevant entries semantically-related but
-lexically different).
+knowledge base of a few dozen entries -- not justified yet. Revisit if the
+glossary or example library grows to where keyword matching starts missing
+entries that are semantically related but lexically different.
 
 WHAT THIS ACTUALLY FEEDS: app/agents/planner.py's AnalysisPlanner and
 app/agents/sql_generator.py's SQLGenerator both call retrieve() and pass

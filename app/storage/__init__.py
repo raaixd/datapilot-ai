@@ -1,1 +1,1 @@
-"""Storage abstraction layer for VERIDEX."""
+"""Storage abstraction layer for Veridex."""
