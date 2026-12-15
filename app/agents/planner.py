@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.analytics.metrics import compute_metric_alias
 from app.data.database import TableSchema
 from app.llm.base import LLMClient
 from app.llm.prompts import PLANNER_SYSTEM_PROMPT, build_planner_user_prompt
@@ -22,9 +23,15 @@ VALID_INTENTS = {
     "anomaly_detection",
     "unsupported",
 }
-VALID_AGGREGATIONS = {"sum", "avg", "min", "max", "count", None}
+VALID_AGGREGATIONS = {"sum", "avg", "min", "max", "count", "count_distinct", "median", None}
 VALID_SORT_DIRECTIONS = {"asc", "desc", None}
 VALID_CHART_TYPES = {"bar", "line", "pie", "scatter", "table"}
+
+
+# Names a model may use for an intent or aggregation, mapped to the ones the
+# pipeline implements.
+_INTENT_ALIASES = {"comparison": "grouped_comparison", "distribution": "grouped_comparison"}
+_AGGREGATION_ALIASES = {"average": "avg", "mean": "avg", "total": "sum", "distinct_count": "count_distinct"}
 
 
 class PlanValidationError(ValueError):
@@ -148,21 +155,37 @@ class AnalysisPlanner:
                 question=question,
             )
 
+        if not isinstance(data, dict):
+            data = {}
+        intent = _INTENT_ALIASES.get(data.get("intent"), data.get("intent", "unsupported"))
+        aggregation = data.get("aggregation")
+        if isinstance(aggregation, str):
+            aggregation = _AGGREGATION_ALIASES.get(aggregation.lower(), aggregation.lower())
+        metric_column = data.get("metric_column")
+        if metric_column is None and aggregation == "count":
+            metric_column = "*"  # "how many orders": count rows
+        sort_direction = data.get("sort_direction")
+        if sort_direction is None and "sort_desc" in data:
+            sort_direction = "desc" if data.get("sort_desc") else "asc"
+
         plan = AnalysisPlan(
-            intent=data.get("intent", "unsupported"),
+            intent=intent,
             table=data.get("table"),
-            metric_column=data.get("metric_column"),
-            aggregation=data.get("aggregation"),
+            metric_column=metric_column,
+            aggregation=aggregation,
             dimension_column=data.get("dimension_column"),
             date_column=data.get("date_column"),
             filters=data.get("filters") or [],
             chart_type=data.get("chart_type", "table"),
             clarification_needed=data.get("clarification_needed"),
             sort_desc=data.get("sort_desc", True),
-            sort_direction=data.get("sort_direction"),
+            sort_direction=sort_direction,
             limit=data.get("limit"),
-            time_granularity=data.get("time_granularity", "month"),
-            metric_alias=data.get("metric_alias"),
+            time_granularity=data.get("time_granularity") or "month",
+            # The alias metrics are read from; derived the same way the SQL
+            # prompt is told to alias the value when the model omits it.
+            metric_alias=data.get("metric_alias")
+            or (compute_metric_alias(aggregation, metric_column) if metric_column else None),
             ambiguous_options=data.get("ambiguous_options") or [],
             missing_reference=data.get("missing_reference"),
             question=question,

@@ -92,7 +92,7 @@ and two bundled sample datasets with deliberately different schemas.
 
 ## Quick start
 
-Requires Python 3.11+ and Node 20+.
+Requires Python 3.11+ and Node 20.19+ (or 22.12+).
 
 ```bash
 git clone https://github.com/raaixd/datapilot-ai.git veridex && cd veridex
@@ -138,7 +138,8 @@ question ─► scope check ─► plan ─► clarify? ─► SQL ─► valida
 4. **Execution** happens on a private copy of the dataset. Failed queries are
    classified and repaired, up to two times, each repair re-validated.
 5. **Metrics, chart and insight** are derived from the full result. The
-   narrative is written from computed metrics, never from raw rows.
+   narrative is written from the computed metrics and a short preview of the
+   result, never from the raw dataset.
 
 Details, the data model and the API are in
 [docs/architecture.md](docs/architecture.md).
@@ -160,7 +161,7 @@ make help      # list every task
 make test      # backend test suite
 make eval      # analytical evaluation benchmark
 make lint      # ruff + ESLint + TypeScript
-make check     # everything CI runs
+make check     # lint, tests, benchmark and web build (CI also validates Terraform)
 ```
 
 | Path | |

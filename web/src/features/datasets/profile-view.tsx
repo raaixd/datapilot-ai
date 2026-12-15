@@ -181,7 +181,12 @@ function WarningRow({ warning }: { warning: QualityWarning }) {
       <span className="mt-px">{severityIcon[warning.severity]}</span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] text-fg">
-          <span className="font-mono text-[12.5px] font-medium">{warning.column}</span>
+          {/* "*" marks a dataset-wide issue; a bare asterisk reads as a glitch. */}
+          {warning.column === "*" ? (
+            <span className="font-medium">Whole dataset</span>
+          ) : (
+            <span className="font-mono text-[12.5px] font-medium">{warning.column}</span>
+          )}
           <span className="mx-1.5 text-fg-faint">·</span>
           {warning.message}
         </p>

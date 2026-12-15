@@ -26,6 +26,17 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn("inline-flex h-7 items-center rounded-lg bg-surface-2 p-0.5", className)}
+      // Tab-list keyboard pattern: one tab stop, arrow keys move between options.
+      onKeyDown={(event) => {
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        const index = options.findIndex((option) => option.value === value);
+        const next = (index + step + options.length) % options.length;
+        onChange(options[next]!.value);
+        const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]");
+        buttons[next]?.focus();
+      }}
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -35,6 +46,7 @@ export function Segmented<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cn(
               "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-[color,background-color,box-shadow] [&_svg]:size-3.5",

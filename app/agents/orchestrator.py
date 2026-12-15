@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -217,7 +218,10 @@ class Orchestrator:
 
         if plan.intent == "unsupported" or (plan.clarification_needed and not plan.is_answerable):
             logger.info("In-scope question could not be resolved to a plan: %s", plan.clarification_needed)
-            options = plan.ambiguous_options or self._numeric_column_options(schema)
+            # "Pick a metric" options only help when the metric is what's missing.
+            options = plan.ambiguous_options or (
+                self._numeric_column_options(schema) if plan.metric_column is None else []
+            )
             return self._fail(
                 question,
                 plan.clarification_needed
@@ -545,11 +549,15 @@ class Orchestrator:
             )
 
         column_profile = next((c for c in data_profile.columns if c.name == plan.metric_column), None)
-        if column_profile is None or column_profile.mean is None or column_profile.std is None:
+        if column_profile is None or not all(
+            isinstance(v, (int, float)) and math.isfinite(v) for v in (column_profile.mean, column_profile.std)
+        ):
+            # No usable statistics: an empty or non-numeric column, a single
+            # value (std is NaN) or infinite values.
             return self._fail(
                 question,
                 f"I don't have enough statistics on '{plan.metric_column}' to detect anomalies in it "
-                f"(it may be entirely empty, or not numeric).",
+                f"(it may be empty, not numeric, or have too few values).",
                 plan=plan,
                 warnings=warnings,
                 scope="in_scope",

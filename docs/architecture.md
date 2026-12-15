@@ -36,7 +36,7 @@ computed*.
 | 6 | **Execution** — runs on a private, per-dataset SQLite (or DuckDB) copy of the data; failures are classified and repaired up to `MAX_SQL_REPAIR_ATTEMPTS` times, each repair re-validated | `data/database.py` | Repairs only |
 | 7 | **Metrics** — totals, extremes, shares, period-over-period change, outliers — computed in Python from the full result | `analytics/metrics.py` | No |
 | 8 | **Chart** — a chart is chosen only when the result shape supports it | `visualization/grounded_charts.py` | No |
-| 9 | **Narration** — the insight sentence is written from the computed metrics, never from raw rows | `llm/prompts.py` | Yes |
+| 9 | **Narration** — the insight is written from the computed metrics and a preview of the first 10 result rows, never from the raw dataset | `agents/orchestrator.py`, `llm/prompts.py` | Yes |
 
 Three intents — missing values, duplicates and descriptive statistics — are
 answered straight from the dataset profile and skip SQL entirely.
@@ -56,8 +56,9 @@ rate-limited provider degrades gracefully. See
 
 ## Data ingestion
 
-Uploads (CSV or Excel, up to `MAX_UPLOAD_MB`) are written to object storage
-under a deterministic key layout:
+Uploads (`.csv`, `.xlsx`, or `.xls` with the optional `xlrd` package; up to
+`MAX_UPLOAD_MB`, default 50, or 4 on Vercel) are written to object storage under a
+deterministic key layout:
 
 ```
 raw/{project_id}/{dataset_id}/{filename}
@@ -68,24 +69,27 @@ metadata/{project_id}/{dataset_id}/semantic_schema.json
 The dataset is then loaded with encoding fallback (UTF-8, then cp1252),
 profiled (types, completeness, distinct counts, distributions, outliers,
 duplicates, quality warnings) and given a semantic schema (identifier,
-categorical, currency, datetime, …). Locally this runs inline; on AWS the same
-code runs in the S3-triggered Lambda in
-[`lambdas/dataset_processor`](../lambdas/dataset_processor/handler.py).
+categorical, currency, datetime, …). The API runs this inline on upload in
+every mode; on AWS the S3-triggered Lambda in
+[`lambdas/dataset_processor`](../lambdas/dataset_processor/handler.py) runs
+the same code for each `raw/` upload as well (re-processing is safe).
 
 ## Persistence
 
 The metadata database holds projects, datasets, analyses (question, plan, SQL,
 result preview, metrics, pipeline details) and reports. Tables are created on
-startup; [Alembic](../alembic) migrations cover upgrades of existing
-databases. SQLite is the default; any SQLAlchemy URL works, and PostgreSQL is
+startup (along with any missing additive columns); [Alembic](../alembic)
+migrations cover upgrades of existing databases. SQLite is the default; any SQLAlchemy URL works, and PostgreSQL is
 what the AWS deployment uses.
 
 ## The API
 
 Everything lives under `/api/v1`; interactive documentation is served at
-`/docs`. Error responses share one shape: `{"detail": "..."}` with a
-meaningful status code (`404` missing, `409` dataset not ready, `413` upload
-too large, `422` invalid input).
+`/docs`. Error responses share one shape: `{"detail": ...}` — a message
+string, or FastAPI's list of field errors for request validation — with a
+meaningful status code (`400` unsupported or unreadable file, `404` missing,
+`409` dataset not ready or duplicate project name, `413` upload too large,
+`422` invalid input).
 
 | Resource | Endpoints |
 |---|---|
@@ -94,7 +98,7 @@ too large, `422` invalid input).
 | Samples | `GET /samples`, `POST /projects/{id}/samples/{sample_id}` |
 | Analyses | `POST /datasets/{id}/analyze`, `GET /datasets/{id}/analyses`, `GET/DELETE /analyses/{id}` |
 | Reports | `GET/POST /reports`, `GET/DELETE /reports/{id}`, `GET /reports/{id}/export?format=md\|pdf\|json` |
-| System | `GET /health`, `GET /ready`, `GET /metrics` |
+| System | `GET /health` (also served at the root `/health`), `GET /ready`, `GET /metrics` |
 
 ## The web app
 
@@ -117,9 +121,12 @@ web/src/
 - The model never touches the database. Its SQL is validated in code — single
   statement, read-only, known tables only, no system catalogs, enforced
   `LIMIT` — before execution, and so is every repair attempt.
-- Each dataset is queried through its own temporary SQLite copy (cached
-  while in use, deleted on eviction), so even a validator bypass could not
-  reach another dataset or alter the stored original.
+- Each dataset is queried through its own temporary SQLite (or DuckDB) copy
+  (cached while in use, deleted on eviction), so even a validator bypass could
+  not reach another dataset or alter the stored original. On SQLite, a
+  read-only authorizer in `data/database.py` also denies writes, schema
+  changes, `sqlite_*` tables and file/extension functions while generated SQL
+  runs, and at most `MAX_RESULT_ROWS` rows are fetched.
 - Destructive and prompt-injection requests are refused before planning.
 - `tests/test_sql_validator.py` and the evaluation benchmark include a
   simulated malicious model that returns `DROP`/`DELETE` statements, and

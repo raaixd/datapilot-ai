@@ -5,7 +5,7 @@ import { Page, PageHeader, SectionTitle } from "@/components/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHealth, useMetrics } from "@/lib/api/hooks";
 import { cn } from "@/lib/cn";
-import { formatDuration, formatNumber, formatPercent, formatUptime } from "@/lib/format";
+import { formatDuration, formatNumber, formatPercent, formatUptime, pluralize } from "@/lib/format";
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -40,6 +40,9 @@ export default function StatusPage() {
   const m = metrics.data;
 
   const codes = Object.entries(m?.status_codes ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  // 4xx responses are the client's mistakes (a bad upload, a missing page),
+  // not the service failing, so the headline rate counts 5xx only.
+  const serverErrors = codes.reduce((sum, [code, count]) => (code.startsWith("5") ? sum + count : sum), 0);
   const codeTotal = codes.reduce((sum, [, n]) => sum + n, 0) || 1;
   const endpoints = Object.entries(m?.requests_by_endpoint ?? {})
     .sort((a, b) => b[1] - a[1])
@@ -122,9 +125,9 @@ export default function StatusPage() {
                 hint={`over ${formatUptime(m.uptime_seconds)}`}
               />
               <Figure
-                label="Error rate"
-                value={formatPercent(m.error_rate)}
-                hint={`${formatNumber(m.total_errors)} errors`}
+                label="Server errors"
+                value={formatPercent(m.total_requests ? serverErrors / m.total_requests : 0)}
+                hint={pluralize(serverErrors, "5xx response")}
               />
               <Figure
                 label="Median latency"

@@ -33,7 +33,7 @@ def test_labelled_option_keeps_the_question_and_names_the_metric():
 def test_unplannable_question_becomes_a_concrete_one():
     with_dates = build_clarifications("how are sales doing?", ["revenue"], was_planned=False, has_date_column=True)
     without_dates = build_clarifications("how are sales doing?", ["revenue"], was_planned=False, has_date_column=False)
-    assert with_dates[0]["question"] == "How has revenue changed over time?"
+    assert with_dates[0]["question"] == "How did revenue change over time?"
     assert without_dates[0]["question"] == "What is the total revenue?"
 
 

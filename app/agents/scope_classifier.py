@@ -179,6 +179,12 @@ _ANALYTICAL_VERBS = [
     "breakdown",
     "how many",
     "group by",
+    "median",
+    "maximum",
+    "minimum",
+    "largest",
+    "smallest",
+    "biggest",
 ]
 
 
@@ -305,13 +311,12 @@ def _out_of_scope_message(schema: dict[str, TableSchema]) -> str:
         if cols:
             examples = cols[:4]
         break
-    example_text = (
-        f"For example, you could ask about {', '.join(examples)}."
-        if examples
-        else "For example, you could ask about totals, comparisons, or trends in your data."
-    )
+    subject = _join_or([e.replace("_", " ") for e in examples]) if examples else "what's in your data"
     return (
-        "This question is outside the scope of the uploaded dataset. I can help analyze the data -- "
-        "for example by calculating totals, comparing categories, identifying top performers, or "
-        f"showing trends. {example_text}"
+        "That question is outside the scope of this dataset. Try asking about "
+        f"{subject} — totals, comparisons between categories, top performers, or trends over time."
     )
+
+
+def _join_or(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} or {items[-1]}"

@@ -14,6 +14,7 @@ class Health(BaseModel):
     storage_backend: Literal["local", "s3"]
     local_mode: bool
     ephemeral_storage: bool = False
+    max_upload_mb: int = 50
     timestamp: str
 
 

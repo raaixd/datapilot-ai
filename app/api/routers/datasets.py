@@ -62,7 +62,7 @@ def get_ready_runtime(dataset: DatasetModel) -> DatasetRuntime:
 def ingest_bytes(db: Session, project_id: str, filename: str, content: bytes) -> DatasetModel:
     """Validate a tabular file and run it through the ingestion pipeline."""
     settings = get_settings()
-    filename = PurePath(filename).name or "data.csv"
+    filename = PurePath(filename.replace("\x00", "")).name or "data.csv"
     if not filename.lower().endswith(SUPPORTED_EXTENSIONS):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -83,12 +83,15 @@ def ingest_bytes(db: Session, project_id: str, filename: str, content: bytes) ->
         frame = load_tabular_file(io.BytesIO(content), filename)
     except (UnsupportedFileTypeError, MissingOptionalDependencyError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:  # the loader's own, user-facing explanations
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
+        logger.warning("Unreadable upload %r: %s", filename, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"'{filename}' couldn't be read as a table: {exc}",
+            detail="This file couldn't be read as a table. Check that it's a valid CSV or Excel file.",
         ) from exc
-    if frame.empty or len(frame.columns) == 0:
+    if frame.empty or len(frame.columns) == 0 or frame.isna().all().all():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"'{filename}' has no data rows to analyze.",

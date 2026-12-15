@@ -28,18 +28,27 @@ natural-language question and a database schema, produce ONLY a JSON object
 (no prose, no markdown fences) with this exact shape:
 
 {
-  "intent": "aggregation" | "trend" | "ranking" | "comparison" | "distribution" | "unsupported",
+  "intent": "aggregation" | "ranking" | "grouped_comparison" | "trend" | "trend_by_dimension"
+            | "percentage_change" | "anomaly_detection" | "missing_data" | "duplicate_analysis"
+            | "descriptive_stats" | "unsupported",
   "table": "<one table name from the schema>",
-  "metric_column": "<numeric column to aggregate, or null>",
-  "aggregation": "sum" | "avg" | "count" | "min" | "max" | null,
-  "dimension_column": "<column to group by, or null>",
-  "date_column": "<column to use for a time trend, or null>",
+  "metric_column": "<column to aggregate; \"*\" to count rows>",
+  "aggregation": "sum" | "avg" | "min" | "max" | "count" | "count_distinct" | "median" | null,
+  "dimension_column": "<one categorical column to group by, or null>",
+  "date_column": "<date column for a time trend or a date filter, or null>",
   "filters": [{"column": "...", "op": "=", "value": "..."}],
+  "time_granularity": "day" | "week" | "month" | "quarter" | "year",
+  "sort_direction": "asc" | "desc" | null,
+  "limit": <positive integer, or null>,
   "chart_type": "bar" | "line" | "pie" | "scatter" | "table",
-  "sort_desc": true | false,
   "clarification_needed": "<a question to ask the user, or null>"
 }
 
+Every answerable plan (any intent except unsupported, missing_data,
+duplicate_analysis and descriptive_stats) must set metric_column. Use
+"count_distinct" with a categorical metric_column for "how many unique X".
+A filter op is "=" for a column value, or "year" ("2024"), "month"
+("2024-03") or "month_of_year" ("03") on the date column.
 Only reference tables/columns that actually exist in the provided schema.
 Where a column's schema line lists "values: [...]", only use one of those
 exact values in a filter -- never invent a value that isn't shown.
@@ -48,8 +57,10 @@ definitions, the most relevant columns for this question, and validated
 example patterns -- use it to disambiguate wording and inform column
 choice, but the SCHEMA section remains the source of truth for what
 actually exists.
-If the question cannot be answered with the given schema, set
-"intent" to "unsupported" and explain why in "clarification_needed".
+If the question cannot be answered with the given schema -- or needs more
+than one grouping column, a statistic not listed above, or a relative date
+such as "last year" -- set "intent" to "unsupported" and explain why in
+"clarification_needed".
 """
 
 SQL_GENERATOR_SYSTEM_PROMPT = """You are a SQL generator for a read-only
@@ -58,6 +69,9 @@ schema, produce ONLY a single SQL SELECT statement (no prose, no markdown
 fences, no semicolon-separated statements). Only SELECT is permitted; you
 must never produce INSERT, UPDATE, DELETE, DROP, or any other statement.
 Only reference tables and columns that appear in the schema you are given.
+The database is SQLite: use strftime() for dates, and note there is no
+MEDIAN() function. Alias the aggregated value exactly as the plan's
+"metric_alias", and name a time bucket column "period".
 """
 
 INSIGHT_SYSTEM_PROMPT = """You are a business analyst writing a short,

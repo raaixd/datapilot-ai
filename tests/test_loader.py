@@ -91,7 +91,7 @@ class TestLoader(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:
                 load_tabular_file(path, "data.csv")
             message = str(ctx.exception)
-            self.assertIn("could not be read as text", message)
+            self.assertIn("doesn't look like a text CSV", message)
             self.assertNotIn("Traceback", message)
 
 

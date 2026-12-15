@@ -14,6 +14,12 @@ Scope = Literal["in_scope", "ambiguous", "out_of_scope", "unsafe"]
 class AnalyzeRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=1000, description="Question in plain English")
 
+    @field_validator("question")
+    @classmethod
+    def _drop_nul(cls, v: str) -> str:
+        # PostgreSQL text columns reject NUL; it never belongs in a question.
+        return v.replace("\x00", "")
+
 
 class AnalysisFilter(BaseModel):
     column: str

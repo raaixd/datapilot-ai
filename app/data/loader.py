@@ -11,6 +11,8 @@ a clear MissingOptionalDependencyError is raised.
 from __future__ import annotations
 
 import logging
+import re
+import warnings
 from pathlib import Path
 
 import pandas as pd
@@ -54,6 +56,8 @@ def load_tabular_file(file_or_path, filename: str) -> pd.DataFrame:
     suffix = Path(filename).suffix.lower()
 
     if suffix == ".csv":
+        if _looks_binary(file_or_path):
+            raise ValueError(_NOT_TEXT)
         return normalize_column_names(_load_csv_with_encoding_fallback(file_or_path, filename))
 
     if suffix in (".xlsx", ".xls"):
@@ -66,7 +70,7 @@ def load_tabular_file(file_or_path, filename: str) -> pd.DataFrame:
             ) from exc
         except ValueError as exc:
             # pandas raises ValueError for a corrupt/unrecognized workbook
-            raise ValueError(f"'{filename}' could not be read as an Excel file: {exc}") from exc
+            raise ValueError("This doesn't look like a valid Excel workbook. Try opening and re-saving it.") from exc
 
     raise UnsupportedFileTypeError(
         f"Unsupported file type '{suffix}' for '{filename}'. Supported: {', '.join(SUPPORTED_EXTENSIONS)}."
@@ -106,15 +110,73 @@ def normalize_column_names(df: pd.DataFrame) -> pd.DataFrame:
 _ALTERNATE_SEPARATORS = (";", "\t", "|")
 
 
+def _parse_csv(file_or_path, encoding: str, sep: str = ",") -> pd.DataFrame:
+    # index_col=False: without it pandas silently turns the leading field(s)
+    # into the index whenever data rows have more fields than the header --
+    # e.g. an export with a trailing comma on every row ("1,2,") would shift
+    # every value one column to the left. With it, a trailing empty field is
+    # dropped, and genuinely extra fields raise instead of losing data.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.ParserWarning)
+        try:
+            return pd.read_csv(file_or_path, encoding=encoding, sep=sep, index_col=False)
+        except pd.errors.ParserWarning as exc:
+            raise pd.errors.ParserError(
+                "some rows have more fields than the header row. Check for unquoted commas inside values."
+            ) from exc
+
+
 def _read_csv(file_or_path, encoding: str) -> pd.DataFrame:
-    df = pd.read_csv(file_or_path, encoding=encoding)
-    if df.shape[1] != 1:
+    try:
+        df = _parse_csv(file_or_path, encoding)
+        header = str(df.columns[0]) if df.shape[1] == 1 else None
+    except pd.errors.ParserError as exc:
+        # "a;b" / "1,5;2": a semicolon file whose decimal commas make the
+        # comma-separated read ragged. Retry with the header's separator.
+        df, error = None, exc
+        header = _first_line(file_or_path, encoding)
+    if df is not None and header is None:
         return df
-    header = str(df.columns[0])
     for sep in _ALTERNATE_SEPARATORS:
-        if sep in header:
+        if sep in (header or ""):
             _rewind(file_or_path)
-            return pd.read_csv(file_or_path, encoding=encoding, sep=sep)
+            df = _parse_csv(file_or_path, encoding, sep=sep)
+            return _convert_decimal_comma_columns(df) if sep == ";" else df
+    if df is None:
+        raise error
+    return df
+
+
+def _first_line(file_or_path, encoding: str) -> str:
+    _rewind(file_or_path)
+    if isinstance(file_or_path, (str, Path)):
+        with open(file_or_path, encoding=encoding, errors="replace") as handle:
+            return handle.readline()
+    raw = file_or_path.read(65536)
+    if isinstance(raw, bytes):
+        raw = raw.decode(encoding, errors="replace")
+    return raw.splitlines()[0] if raw else ""
+
+
+# "1,5" / "-1.234,56": a number written with a decimal comma (and optional
+# dot thousands separators), as semicolon-separated exports from most of
+# Europe are. Left as text, the generic numeric coercion in
+# app/data/database.py would strip the comma as a thousands separator and
+# read "1,5" as 15.
+_DECIMAL_COMMA_NUMBER = re.compile(r"^-?\d{1,3}(?:\.\d{3})*,\d+$|^-?\d+,\d+$|^-?\d+$")
+
+
+def _convert_decimal_comma_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Parse decimal-comma text columns of a semicolon-separated CSV as numbers."""
+    for col in df.columns:
+        if not (pd.api.types.is_object_dtype(df[col]) or pd.api.types.is_string_dtype(df[col])):
+            continue
+        values = df[col].dropna().astype(str).str.strip()
+        if values.empty or not values.str.contains(",").any():
+            continue
+        if values.str.fullmatch(_DECIMAL_COMMA_NUMBER).all():
+            normalized = df[col].astype("string").str.strip().str.replace(".", "", regex=False)
+            df[col] = pd.to_numeric(normalized.str.replace(",", ".", regex=False), errors="coerce").astype("float64")
     return df
 
 
@@ -131,17 +193,43 @@ def _load_csv_with_encoding_fallback(file_or_path, filename: str) -> pd.DataFram
             _rewind(file_or_path)
             continue
         except pd.errors.EmptyDataError as exc:
-            raise ValueError(f"'{filename}' is empty or not a valid CSV.") from exc
+            raise ValueError("The file has no header row or data.") from exc
         except pd.errors.ParserError as exc:
-            raise ValueError(f"'{filename}' could not be parsed as CSV: {exc}") from exc
+            raise ValueError(_describe_parser_error(exc)) from exc
 
     # Every encoding in the fallback chain failed to decode this file --
     # raise a clear, actionable error instead of the last raw UnicodeDecodeError.
-    raise ValueError(
-        f"'{filename}' could not be read as text (tried {', '.join(_CSV_ENCODING_FALLBACKS)}). "
-        f"It may not be a CSV file at all, or it may use an unusual encoding -- "
-        f"try re-saving it as UTF-8."
-    ) from last_decode_error
+    raise ValueError(_NOT_TEXT) from last_decode_error
+
+
+_NOT_TEXT = "This doesn't look like a text CSV. Export it from your spreadsheet app as “CSV UTF-8” and try again."
+
+
+def _describe_parser_error(exc: Exception) -> str:
+    """Turn a pandas tokenizer error into something a person can act on."""
+    message = str(exc)
+    if "EOF inside string" in message:
+        return "A quote mark is never closed, so the rows can't be split. Check for a stray \" in the file."
+    line = re.search(r"Expected (\d+) fields in line (\d+), saw (\d+)", message)
+    if line:
+        expected, row, saw = line.groups()
+        return f"Line {row} has {saw} values but the header has {expected}. Check for unquoted commas inside values."
+    if "more fields than the header" in message:
+        return "Some rows have more values than the header. Check for unquoted commas inside values."
+    return "The rows don't line up with the header, so the file can't be read as a table."
+
+
+def _looks_binary(file_or_path) -> bool:
+    """NUL bytes never appear in a text CSV (in any encoding we read), but
+    they're everywhere in images, PDFs and workbooks renamed to .csv."""
+    if isinstance(file_or_path, (str, Path)):
+        with open(file_or_path, "rb") as handle:
+            head = handle.read(8192)
+    else:
+        _rewind(file_or_path)
+        head = file_or_path.read(8192)
+        _rewind(file_or_path)
+    return isinstance(head, bytes) and b"\x00" in head
 
 
 def _rewind(file_or_path) -> None:

@@ -101,7 +101,7 @@ function Composer({
         event.preventDefault();
         submit();
       }}
-      className="rounded-xl border border-border-strong bg-surface shadow-md transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/12"
+      className="rounded-xl border border-border-strong bg-surface shadow-md transition-[border-color,box-shadow] focus-within:border-fg-faint focus-within:ring-4 focus-within:ring-fg/[0.045]"
     >
       <label htmlFor="ask-input" className="sr-only">
         Ask a question

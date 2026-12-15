@@ -23,6 +23,11 @@ from typing import Any
 import pandas as pd
 
 
+def _count(n: int, noun: str) -> str:
+    """'1 value', '6 values', '1,204 values'."""
+    return f"{n:,} {noun}{'' if n == 1 else 's'}"
+
+
 @dataclass
 class DataQualityWarning:
     column: str
@@ -195,7 +200,7 @@ class DataProfiler:
                     column="*",
                     issue="duplicate_rows",
                     severity="warning" if duplicate_count > 10 else "info",
-                    message=f"Found {duplicate_count} fully duplicate row(s).",
+                    message=f"Found {_count(duplicate_count, 'fully duplicate row')}.",
                     affected_rows=duplicate_count,
                 )
             )
@@ -288,7 +293,7 @@ class DataProfiler:
                                 column=str(col),
                                 issue="invalid_numeric_values",
                                 severity="warning",
-                                message=f"'{col}' contains {neg_count} negative value(s), which is unusual for this kind of field.",
+                                message=f"'{col}' contains {_count(neg_count, 'negative value')}, which is unusual for this kind of field.",
                                 affected_rows=neg_count,
                             )
                         )
@@ -323,7 +328,7 @@ class DataProfiler:
                         column=str(col),
                         issue="missing_values",
                         severity=severity,
-                        message=f"'{col}' is missing {null_count} value(s) ({null_pct}%).",
+                        message=f"'{col}' is missing {_count(null_count, 'value')} ({null_pct}%).",
                         affected_rows=null_count,
                     )
                 )
@@ -336,7 +341,7 @@ class DataProfiler:
                             column=str(col),
                             issue="invalid_numeric_values",
                             severity="info",
-                            message=f"'{col}' has {invalid_numeric} value(s) that mix digits and non-numeric characters.",
+                            message=f"'{col}' has {_count(invalid_numeric, 'value')} that mix digits and non-numeric characters.",
                             affected_rows=invalid_numeric,
                         )
                     )
@@ -350,7 +355,7 @@ class DataProfiler:
                             column=str(col),
                             issue="date_parsing_issue",
                             severity="warning",
-                            message=f"'{col}' looks like a date column but {unparseable} value(s) could not be parsed.",
+                            message=f"'{col}' looks like a date column but {_count(unparseable, 'value')} could not be parsed.",
                             affected_rows=unparseable,
                         )
                     )

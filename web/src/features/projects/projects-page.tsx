@@ -1,4 +1,4 @@
-import { ArrowRight, Database, FolderPlus, Info, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, Database, FolderPlus, Info, Plus, Table2 } from "lucide-react";
 import { Link } from "react-router";
 
 import { useAppActions } from "@/app/app-actions";
@@ -44,7 +44,7 @@ function Onboarding() {
         </p>
         <div className="mt-8 flex flex-wrap items-center gap-2.5">
           <Button variant="primary" size="lg" onClick={sample.start} loading={sample.pending}>
-            {sample.pending ? null : <Sparkles />}
+            {sample.pending ? null : <Table2 />}
             Explore with sample data
           </Button>
           <Button size="lg" onClick={openNewProject}>
