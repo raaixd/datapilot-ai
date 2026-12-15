@@ -2,6 +2,75 @@
 
 All notable changes to Veridex. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.0 — 2026-12-15
+
+A hardening release from two rounds of review.
+
+### Added
+
+- `median` and `count_distinct` aggregations ("median revenue", "how many
+  unique customers").
+- Date filters in the built-in planner: years, quarters and months ("revenue
+  in 2024", "Q1 2024", "March 2024"), plus yearly, quarterly, weekly and
+  daily trends.
+- When a question groups by something the data doesn't have ("sales by
+  country", "top 5 cities"), Veridex asks, and offers follow-ups that swap
+  in a real column.
+- Semicolon-, tab- and pipe-delimited CSVs are detected automatically.
+- The upload limit is published in `/api/v1/health` (4 MB on Vercel) and
+  checked in the browser before uploading.
+
+### Changed
+
+- The SQL validator ignores keywords inside string literals, quoted column
+  names and comments, blocks every `sqlite_*` table and `pragma_*` function,
+  checks comma-joined tables, and appends its `LIMIT` on a new line. The
+  engine also enforces read-only access with a SQLite authorizer and reads at
+  most the row limit.
+- Rankings skip rows with no value in the grouping column; NULL groups
+  elsewhere read "(missing)", and trends always read in date order.
+- Stat tiles, axes and tooltips use consistent number formats; averages are
+  never summed into a "Total"; multi-series trends with gaps are drawn as
+  points instead of invented curves.
+- Upload errors explain what's wrong with the file instead of echoing parser
+  internals; binary files renamed to `.csv` are rejected.
+- The status page reports the server (5xx) error rate.
+
+### Fixed
+
+- Questions that used to get a silently different answer now get the right
+  one or say what they can't do: ignored date filters, "online vs retail
+  store" filtering to one value, "what percent comes from North" returning a
+  plain total, unique counts returning row counts, "max"/"bottom N" being
+  ignored, two groupings at once, standard deviations and percentiles, and
+  relative dates such as "last year".
+- The LLM planner prompt now lists the intents and aggregations the
+  pipeline accepts; plans using "comparison" or omitting the metric for a
+  count were being discarded.
+- CSVs with a trailing comma on every row no longer shift values one column
+  left; semicolon files with decimal commas ("1,5") parse as numbers, not
+  15; text dates in mixed formats are normalized so monthly trends include
+  them.
+- Deleting a dataset while a question is running returns 404 instead of 500;
+  NUL characters in questions, project names and report titles are dropped
+  (PostgreSQL rejects them); a file whose cells are all empty is rejected on
+  upload.
+- Anomaly checks on a column with one value or infinite values fail with a
+  clear message instead of running a broken query.
+- LLM fallbacks are counted in `/api/v1/metrics` (the count was always 0).
+- Files with headers differing only by case (`Region`, `region`) no longer
+  become unusable; Excel files with datetime columns profile correctly.
+- Opening Export on a report no longer crashes the page.
+- Compile report preselects findings that load after the dialog opens;
+  dialogs reset when reopened; an unsent question no longer follows you to
+  another dataset; failed deletes show an error instead of failing silently.
+- Long project names and questions wrap instead of overflowing; numeric
+  table columns align on the decimal point; the Data tab no longer sorts
+  one page as if it were the whole dataset.
+- Keyboard and contrast fixes: one tab stop per chart and segmented
+  control, the platform's own shortcut label (⌘K or Ctrl K), and
+  secondary text at WCAG AA contrast.
+
 ## 1.0.0 — 2026-12-15
 
 The first stable release: a new web app, a consolidated API, and deployment

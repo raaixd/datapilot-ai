@@ -39,7 +39,7 @@ import { formatDateTime, formatDuration, formatRelative } from "@/lib/format";
 import { AnalysisChart } from "./charts";
 import { downloadCsv, slugify } from "./csv";
 import { PipelineTrace } from "./pipeline-trace";
-import { deriveStats, type Stat } from "./stats";
+import { deriveStats, isAdditive, type Stat } from "./stats";
 
 type View = "chart" | "table" | "sql";
 
@@ -132,7 +132,11 @@ function ResultBody({ analysis }: { analysis: Analysis }) {
           </div>
           <div className="animate-fade-in" key={view}>
             {view === "chart" && analysis.chart ? (
-              <AnalysisChart rows={analysis.rows} spec={analysis.chart} />
+              <AnalysisChart
+                rows={analysis.rows}
+                spec={analysis.chart}
+                additive={isAdditive(analysis.plan?.aggregation)}
+              />
             ) : null}
             {view === "table" ? (
               <DataTable columns={analysis.columns} rows={analysis.rows} maxHeight={340} />

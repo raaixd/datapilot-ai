@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 
+from app.core.observability import get_metrics_collector
 from app.llm.base import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ class FallbackLLMClient(LLMClient):
                 fallback_name,
                 type(primary_exc).__name__,
             )
+            get_metrics_collector().record_llm_fallback()
 
         try:
             result = self._fallback.complete(system_prompt, user_prompt)

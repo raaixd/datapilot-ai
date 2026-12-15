@@ -40,85 +40,89 @@ export default function DatasetLayout() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="shrink-0 border-b border-border px-6 pt-5 lg:px-10">
-        <nav className="flex items-center gap-1.5 text-xs text-fg-subtle" aria-label="Breadcrumb">
-          <Link to="/" className="hover:text-fg">
-            Projects
-          </Link>
-          <span className="text-fg-faint">/</span>
-          <Link to={`/projects/${projectId}`} className="truncate hover:text-fg">
-            {project.data?.name ?? "…"}
-          </Link>
-        </nav>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            {d ? (
-              <div className="flex items-center gap-2.5">
-                <h1 className="truncate text-xl font-semibold tracking-[-0.02em] text-fg">
-                  {datasetName(d.filename)}
-                </h1>
-                {d.processing_status === "FAILED" ? <Badge tone="critical">Processing failed</Badge> : null}
-              </div>
-            ) : (
-              <Skeleton className="h-7 w-48" />
-            )}
-            {d ? (
-              <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-fg-subtle">
-                <span className="font-mono">{d.filename}</span>
-                <span className="text-fg-faint">·</span>
-                <span className="tabular">{formatNumber(d.row_count ?? 0)} rows</span>
-                <span className="text-fg-faint">·</span>
-                <span className="tabular">{d.column_count ?? 0} columns</span>
-                <span className="text-fg-faint">·</span>
-                <span>{formatBytes(d.file_size)}</span>
-                <span className="text-fg-faint">·</span>
-                <span>Added {formatRelative(d.created_at)}</span>
-              </p>
-            ) : (
-              <Skeleton className="mt-2 h-3.5 w-72" />
-            )}
-          </div>
-          {d ? (
-            <div className="flex items-center gap-2">
-              <Button onClick={() => setReportOpen(true)}>
-                <FileText />
-                Compile report
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon" aria-label="Dataset actions">
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuItem icon={<Trash2 />} destructive onSelect={() => setConfirmDelete(true)}>
-                    Delete dataset
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+      <header className="shrink-0 border-b border-border">
+        {/* Same column as the Profile and Data views below, so left edges line up. */}
+        <div className="mx-auto w-full max-w-6xl px-6 pt-5 lg:px-10">
+          <nav className="flex items-center gap-1.5 text-xs text-fg-subtle" aria-label="Breadcrumb">
+            <Link to="/" className="hover:text-fg">
+              Projects
+            </Link>
+            <span className="text-fg-faint">/</span>
+            <Link to={`/projects/${projectId}`} className="truncate hover:text-fg">
+              {project.data?.name ?? "…"}
+            </Link>
+          </nav>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              {d ? (
+                <div className="flex items-center gap-2.5">
+                  <h1 className="truncate text-xl font-semibold tracking-[-0.02em] text-fg">
+                    {datasetName(d.filename)}
+                  </h1>
+                  {d.processing_status === "FAILED" ? <Badge tone="critical">Processing failed</Badge> : null}
+                </div>
+              ) : (
+                <Skeleton className="h-7 w-48" />
+              )}
+              {d ? (
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-fg-subtle">
+                  <span className="font-mono">{d.filename}</span>
+                  <span className="text-fg-faint">·</span>
+                  <span className="tabular">{formatNumber(d.row_count ?? 0)} rows</span>
+                  <span className="text-fg-faint">·</span>
+                  <span className="tabular">{d.column_count ?? 0} columns</span>
+                  <span className="hidden text-fg-faint sm:inline">·</span>
+                  <span className="hidden sm:inline">{formatBytes(d.file_size)}</span>
+                  <span className="hidden text-fg-faint sm:inline">·</span>
+                  <span className="hidden sm:inline">Added {formatRelative(d.created_at)}</span>
+                </p>
+              ) : (
+                <Skeleton className="mt-2 h-3.5 w-72" />
+              )}
             </div>
-          ) : null}
+            {d ? (
+              <div className="flex items-center gap-2">
+                <Button onClick={() => setReportOpen(true)}>
+                  <FileText />
+                  Compile report
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" aria-label="Dataset actions">
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    <DropdownMenuItem icon={<Trash2 />} destructive onSelect={() => setConfirmDelete(true)}>
+                      Delete dataset
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            ) : null}
+          </div>
+          <nav className="mt-4 -mb-px flex gap-5" aria-label="Dataset views">
+            {tabs.map((tab) => (
+              <NavLink
+                key={tab.label}
+                to={tab.to ? `${base}/${tab.to}` : base}
+                end={tab.end}
+                className={({ isActive }) =>
+                  cn(
+                    "border-b-2 pb-2.5 text-[13px] font-medium transition-colors",
+                    isActive ? "border-ink text-fg" : "border-transparent text-fg-subtle hover:text-fg",
+                  )
+                }
+              >
+                {tab.label}
+              </NavLink>
+            ))}
+          </nav>
         </div>
-        <nav className="mt-4 -mb-px flex gap-5" aria-label="Dataset views">
-          {tabs.map((tab) => (
-            <NavLink
-              key={tab.label}
-              to={tab.to ? `${base}/${tab.to}` : base}
-              end={tab.end}
-              className={({ isActive }) =>
-                cn(
-                  "border-b-2 pb-2.5 text-[13px] font-medium transition-colors",
-                  isActive ? "border-ink text-fg" : "border-transparent text-fg-subtle hover:text-fg",
-                )
-              }
-            >
-              {tab.label}
-            </NavLink>
-          ))}
-        </nav>
       </header>
 
-      <div className="relative min-h-0 flex-1 overflow-y-auto" id="dataset-scroll">
+      {/* Bottom scroll padding keeps focused controls and the newest answer clear of the sticky composer. */}
+      <div className="relative min-h-0 flex-1 scroll-pb-40 overflow-y-auto" id="dataset-scroll">
         {d?.processing_status === "FAILED" ? (
           <div className="mx-auto max-w-lg px-6 py-20 text-center">
             <h2 className="text-sm font-semibold">This file couldn’t be processed</h2>

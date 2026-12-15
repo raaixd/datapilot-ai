@@ -126,5 +126,15 @@ class TestEngineReadOnly(unittest.TestCase):
             db.close()
 
 
+class TestUploadMessages(unittest.TestCase):
+    def test_binary_file_renamed_to_csv_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "doesn't look like a text CSV"):
+            load_tabular_file(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "chart.csv")
+
+    def test_unclosed_quote_is_explained(self):
+        with self.assertRaisesRegex(ValueError, "quote mark is never closed"):
+            load_tabular_file(b'a,b\n1,"oops\n2,3\n', "quote.csv")
+
+
 if __name__ == "__main__":
     unittest.main()

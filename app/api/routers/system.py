@@ -40,6 +40,7 @@ def health_check() -> Health:
         storage_backend="local" if settings.local_mode else "s3",
         local_mode=settings.local_mode,
         ephemeral_storage=settings.ephemeral_storage,
+        max_upload_mb=settings.max_upload_mb,
         timestamp=datetime.now(UTC).isoformat(),
     )
 

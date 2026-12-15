@@ -265,7 +265,9 @@ class SemanticSchemaGenerator:
             # Categorical check
             elif cp and cp.inferred_type == "categorical":
                 semantic_type = "categorical"
-                description_parts.append(f"Categorical with {distinct_count} distinct value(s)")
+                description_parts.append(
+                    f"Categorical with {distinct_count:,} distinct value{'' if distinct_count == 1 else 's'}"
+                )
 
             # Numeric check
             elif pd.api.types.is_numeric_dtype(series):

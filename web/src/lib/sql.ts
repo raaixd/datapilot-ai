@@ -64,14 +64,20 @@ const CLAUSE_STARTS = [
 ];
 
 /**
- * Light-touch formatter for the single-line SQL the engine emits: puts each
- * top-level clause on its own line. Never touches string literals or quoted
- * identifiers, and leaves SQL that already contains newlines alone.
+ * Light-touch formatter for the SQL the engine emits: puts each top-level
+ * clause on its own line. Never touches string literals or quoted identifiers.
+ * The engine appends its row cap as a separate "\nLIMIT n" line, so each
+ * unindented line is formatted on its own; indented lines (SQL that someone
+ * already laid out) are left alone.
  */
 export function formatSql(sql: string): string {
-  const trimmed = sql.trim();
-  if (trimmed.includes("\n")) return trimmed;
+  const lines = sql.trim().split("\n");
+  if (lines.some((line) => /^\s/.test(line) && line.trim())) return sql.trim();
+  return lines.map(formatLine).join("\n");
+}
 
+function formatLine(line: string): string {
+  const trimmed = line.trim();
   const tokens = tokenizeSql(trimmed);
   let depth = 0;
   let out = "";

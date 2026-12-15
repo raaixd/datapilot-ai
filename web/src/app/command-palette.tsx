@@ -44,7 +44,7 @@ export function CommandPalette({
   onNewProject: () => void;
 }) {
   const navigate = useNavigate();
-  const { setPreference } = useTheme();
+  const { preference, setPreference } = useTheme();
   const { data: projects } = useProjects();
   const activeProjectId = useMatch("/projects/:projectId/*")?.params.projectId;
   const { data: datasets } = useDatasets(activeProjectId);
@@ -119,13 +119,25 @@ export function CommandPalette({
               </Command.Group>
 
               <Command.Group heading="Theme" className={groupClass}>
-                <Item icon={<Sun />} onSelect={() => run(() => setPreference("light"))}>
+                <Item
+                  icon={<Sun />}
+                  hint={preference === "light" ? "Current" : undefined}
+                  onSelect={() => run(() => setPreference("light"))}
+                >
                   Light theme
                 </Item>
-                <Item icon={<Moon />} onSelect={() => run(() => setPreference("dark"))}>
+                <Item
+                  icon={<Moon />}
+                  hint={preference === "dark" ? "Current" : undefined}
+                  onSelect={() => run(() => setPreference("dark"))}
+                >
                   Dark theme
                 </Item>
-                <Item icon={<Monitor />} onSelect={() => run(() => setPreference("system"))}>
+                <Item
+                  icon={<Monitor />}
+                  hint={preference === "system" ? "Current" : undefined}
+                  onSelect={() => run(() => setPreference("system"))}
+                >
                   Match system
                 </Item>
               </Command.Group>

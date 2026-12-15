@@ -30,7 +30,7 @@ class TestPlanValidation(unittest.TestCase):
             plan.validate()
 
     def test_invalid_aggregation_rejected(self):
-        plan = AnalysisPlan(**_base_kwargs(aggregation="median"))
+        plan = AnalysisPlan(**_base_kwargs(aggregation="stddev"))
         with self.assertRaises(PlanValidationError):
             plan.validate()
 

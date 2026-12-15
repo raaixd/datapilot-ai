@@ -24,6 +24,7 @@ _AGG_LABEL_PREFIX = {
     "min": "minimum",
     "max": "maximum",
     "count": "count",
+    "median": "median",
 }
 
 
@@ -37,6 +38,8 @@ def compute_metric_alias(aggregation: str | None, metric_column: str | None) -> 
     """
     if metric_column in (None, "*"):
         return "row_count"
+    if (aggregation or "").lower() == "count_distinct":
+        return f"distinct_{metric_column}_count"
     prefix = _AGG_LABEL_PREFIX.get((aggregation or "sum").lower(), (aggregation or "sum").lower())
     return f"{prefix}_{metric_column}"
 
@@ -122,7 +125,11 @@ def compute_result_metrics(
 
 def _first_last(result: pd.DataFrame, period_column: str, metric_alias: str) -> dict:
     """First and last observed period of a time series, and the overall change between them."""
-    ordered = result.assign(_v=pd.to_numeric(result[metric_alias], errors="coerce")).dropna(subset=["_v"])
+    # Rows whose date didn't parse land in a NULL period; they can't be the
+    # start or end of a time series.
+    ordered = result.assign(_v=pd.to_numeric(result[metric_alias], errors="coerce")).dropna(
+        subset=["_v", period_column]
+    )
     ordered = ordered.sort_values(period_column)
     if len(ordered) < 2:
         return {}

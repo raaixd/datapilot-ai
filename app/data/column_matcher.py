@@ -32,6 +32,8 @@ CONCEPT_SYNONYMS: dict[str, list[str]] = {
         "net_sales",
         "money",
         "earnings",
+        "spend",
+        "spent",
     ],
     "quantity": ["quantity", "units_sold", "units sold", "units", "qty", "item_count", "item count"],
     "price": ["unit_price", "unit price", "price", "cost"],
@@ -137,11 +139,11 @@ def extract_limit(text_lower: str) -> int | None:
     """Parse a result-size limit out of phrasing like 'top 5', 'top five',
     'first 10 products', 'the 3 best'. Returns None if no limit phrase is
     found (the caller should not assume 'no limit mentioned' means 1)."""
-    digit_match = re.search(r"\b(?:top|first|last)\s+(\d+)\b", text_lower)
+    digit_match = re.search(r"\b(?:top|bottom|first|last)\s+(\d+)\b", text_lower)
     if digit_match:
         return int(digit_match.group(1))
 
-    word_match = re.search(r"\b(?:top|first|last)\s+(" + "|".join(_NUMBER_WORDS) + r")\b", text_lower)
+    word_match = re.search(r"\b(?:top|bottom|first|last)\s+(" + "|".join(_NUMBER_WORDS) + r")\b", text_lower)
     if word_match:
         return _NUMBER_WORDS[word_match.group(1)]
 
@@ -157,6 +159,5 @@ def is_singular_ranking_phrase(text_lower: str) -> bool:
     the most units' style phrasing, where the grammatical singular implies
     the caller wants exactly one answer (LIMIT 1) rather than a full ranked
     list."""
-    return bool(re.search(r"\bwhich\s+\w+\s+(?:has|had|sold|made|generated)\b", text_lower)) or bool(
-        re.search(r"\bwhat\s+\w+\s+(?:has|had|sold|made|generated)\b", text_lower)
-    )
+    verbs = r"(?:has|had|sold|made|generated|spent|spends|earned|bought|brought in)"
+    return bool(re.search(rf"\b(?:which|what)\s+(?:\w+\s+){{1,2}}{verbs}\b", text_lower))

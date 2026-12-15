@@ -82,7 +82,8 @@ def build_clarifications(
                 else f"{base} by {spoken}"
             ) + "?"
         elif not was_planned:
-            follow_up = f"How has {column} changed over time?" if has_date_column else f"What is the total {column}?"
+            spoken = column.replace("_", " ")
+            follow_up = f"How did {spoken} change over time?" if has_date_column else f"What is the total {spoken}?"
         else:
             follow_up = f"{base} by {column}?"
         clarifications.append({"label": label[:1].upper() + label[1:], "column": column, "question": follow_up})

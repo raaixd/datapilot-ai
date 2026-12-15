@@ -186,7 +186,7 @@ class AnalyticalDatabase:
         first -- see _coerce_numeric_like_columns() docstring for why this
         matters and its documented tradeoff."""
         table_name = _safe_identifier(table_name)
-        df = _coerce_numeric_like_columns(df)
+        df = _normalize_date_like_columns(_coerce_numeric_like_columns(df))
         if self.backend == "sqlite":
             conn = self._connect()
             try:
@@ -440,4 +440,48 @@ def _coerce_numeric_like_columns(df: pd.DataFrame) -> pd.DataFrame:
             # risks corrupting null-handling for this column.
             cleaned_full = _clean_numeric_string_series(df[col].astype("string"))
             df[col] = pd.to_numeric(cleaned_full, errors="coerce")
+    return df
+
+
+_ISO_DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}")
+# A full date carries a year: three digit groups ("01/02/24") or a
+# four-digit year ("5-Apr-2024", "March 5 2024"). Month names, scores
+# ("3-1") and fractions ("10/20") never qualify.
+_DATE_LIKE_VALUE = re.compile(r"\d+\D+\d+\D+\d+|\b\d{4}\b")
+
+
+def _normalize_date_like_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Rewrite text date columns in mixed formats ("01/02/2024", "5-Apr-2024")
+    as ISO-8601 text before they reach SQL.
+
+    SQLite's date functions only understand ISO-8601, so `strftime('%Y-%m',
+    "order_date")` returns NULL for every non-ISO value: a monthly trend
+    over such a column would silently drop or mislabel those rows. Columns
+    that are already ISO are left untouched, as are columns where fewer than
+    90% of values parse as dates. Ambiguous day/month orders are read
+    month-first, pandas' default.
+    """
+    copied = False
+    for col in df.columns:
+        if not (pd.api.types.is_object_dtype(df[col]) or pd.api.types.is_string_dtype(df[col])):
+            continue
+        values = df[col].dropna().astype(str).str.strip()
+        values = values[values != ""]
+        if values.empty or values.str.match(_ISO_DATE_PREFIX).all():
+            continue
+        if values.str.contains(_DATE_LIKE_VALUE).mean() < _NUMERIC_COERCION_THRESHOLD:
+            continue
+        try:
+            parsed = pd.to_datetime(values, errors="coerce", format="mixed")
+        except (ValueError, TypeError):  # e.g. mixed time zones
+            continue
+        if parsed.notna().mean() < _NUMERIC_COERCION_THRESHOLD:
+            continue
+        valid = parsed.dropna()
+        has_time = bool((valid != valid.dt.normalize()).any())
+        iso = parsed.dt.strftime("%Y-%m-%d %H:%M:%S" if has_time else "%Y-%m-%d")
+        if not copied:
+            df, copied = df.copy(), True
+        # Values that didn't parse keep their original text.
+        df[col] = iso.reindex(df.index).fillna(df[col])
     return df

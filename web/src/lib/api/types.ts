@@ -20,6 +20,7 @@ export interface Health {
   local_mode: boolean;
   /** True on serverless hosts (e.g. the public demo) where state lives in /tmp and may reset. */
   ephemeral_storage: boolean;
+  max_upload_mb: number;
   timestamp: ISODate;
 }
 

@@ -35,9 +35,14 @@ Python 3.12 image runs it as a non-root user with a health check on
 `/health`. Projects, datasets and reports persist in the `veridex-data`
 volume.
 
-To use PostgreSQL instead of the bundled SQLite metadata store, set
-`DATABASE_URL=postgresql+psycopg2://user:pass@host:5432/veridex` (the image
-includes the driver).
+Compose only passes the variables listed under `environment` in
+[`docker-compose.yml`](../docker-compose.yml) (`LLM_PROVIDER`, `LLM_MODEL`,
+the provider keys, `OLLAMA_BASE_URL`, `LOG_LEVEL`) into the container; add
+any other setting there first.
+
+To use PostgreSQL instead of the bundled SQLite metadata store, add
+`DATABASE_URL=postgresql+psycopg2://user:pass@host:5432/veridex` to that
+`environment` block (the image includes the driver).
 
 ## Vercel
 
@@ -59,6 +64,10 @@ instances don't share state. The app detects this, labels itself a public
 demo and says so on the home and status pages. For durable state, point
 `DATABASE_URL` at a managed PostgreSQL database and use S3 storage
 (`LOCAL_MODE=false`), or deploy with Docker.
+
+Vercel caps a function's request body at 4.5 MB, so on Vercel
+`MAX_UPLOAD_MB` defaults to 4 instead of 50. The web app reads the limit from
+`/api/v1/health` and stops an oversized file before uploading it.
 
 The function bundle installs the core dependencies declared in
 [`pyproject.toml`](../pyproject.toml); the AWS and Gemini SDKs are optional
@@ -89,8 +98,8 @@ layout:
   land in `raw/{project_id}/{dataset_id}/`; an event notification triggers
   the processor.
 - **Lambda** ([`lambdas/dataset_processor`](../lambdas/dataset_processor/handler.py))
-  — runs the same profiler and semantic-schema code as local mode, without
-  model calls, and is idempotent on the file checksum.
+  — runs the same profiler and semantic-schema code as the API, without
+  model calls, and is safe to re-run on the same upload.
 - **RDS PostgreSQL** — the metadata store (`db.t4g.micro`, encrypted, with
   automated backups). The API uses connection pooling with pre-ping and
   recycling.
@@ -98,7 +107,7 @@ layout:
   only `metadata/*` and `processed/*`; the API role is scoped to the bucket,
   the database and its log group.
 - **CloudWatch** — structured JSON logs from the API
-  (`CLOUDWATCH_ENABLED=true`) and the Lambda.
+  (`CLOUDWATCH_ENABLED=true` with `LOCAL_MODE=false`) and the Lambda.
 
 Run the API with `LOCAL_MODE=false`, `AWS_S3_BUCKET`, `AWS_REGION` and a
 PostgreSQL `DATABASE_URL`. `requirements.txt` (and therefore the Docker

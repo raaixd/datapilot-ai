@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.routers.datasets import get_dataset_or_404, get_ready_runtime
 from app.api.schemas.analyses import Analysis, AnalysisList, AnalyzeRequest
 from app.db.repositories.analysis_repo import AnalysisRepository
+from app.db.repositories.dataset_repo import DatasetRepository
 from app.db.repositories.project_repo import ProjectRepository
 from app.db.session import get_db
 from app.services.analysis import run_analysis, to_payload
@@ -22,9 +24,20 @@ def analyze_dataset(dataset_id: str, payload: AnalyzeRequest, db: Session = Depe
         raise HTTPException(status_code=422, detail="Ask a question first.")
     dataset = get_dataset_or_404(db, dataset_id)
     runtime = get_ready_runtime(dataset)
-    run = run_analysis(db, dataset, runtime, question)
-    ProjectRepository(db).touch(dataset.project_id)
-    db.commit()
+    try:
+        run = run_analysis(db, dataset, runtime, question)
+        ProjectRepository(db).touch(dataset.project_id)
+        db.commit()
+    except IntegrityError:
+        # The dataset was deleted while the question was being answered, so
+        # there is nothing left to attach the analysis to.
+        db.rollback()
+        if DatasetRepository(db).get_dataset(dataset_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="This dataset was deleted while the question was being answered.",
+            ) from None
+        raise
     db.refresh(run)
     return Analysis(**to_payload(run))
 

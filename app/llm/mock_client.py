@@ -23,7 +23,13 @@ from __future__ import annotations
 import json
 import re
 
-from app.agents.intent_hints import COUNT_HINTS, DESCRIPTIVE_STATS_HINTS, DUPLICATE_HINTS, MISSING_DATA_HINTS
+from app.agents.intent_hints import (
+    _RECORD_NOUNS,
+    COUNT_HINTS,
+    DESCRIPTIVE_STATS_HINTS,
+    DUPLICATE_HINTS,
+    MISSING_DATA_HINTS,
+)
 from app.analytics.metrics import compute_metric_alias
 from app.core.formatting import format_number, format_percent, humanize_identifier, pluralize
 from app.data.column_matcher import (
@@ -59,6 +65,7 @@ _PERCENT_CHANGE_HINTS = ["percentage change", "percent change", "% change", "gro
 _ANOMALY_HINTS = ["anomaly", "anomalies", "outlier", "outliers", "unusual value", "irregular value", "suspicious value"]
 _DECLINE_HINTS = ["declining", "decreasing", "dropped", "falling", "which products experienced decline"]
 _AMBIGUOUS_BEST_SELLING = ["best-selling", "best selling", "best seller", "most popular"]
+_AMBIGUOUS_BEST_SELLING_RE = re.compile("|".join(re.escape(p) for p in _AMBIGUOUS_BEST_SELLING))
 # Words that, after "by"/"in", make a "best-selling" question unambiguous.
 _METRIC_WORDS = ["revenue", "sales", "units", "units sold", "quantity", "amount", "orders"]
 _ASC_PHRASES = ["ascending order", "lowest to highest", "smallest to largest", "increasing order"]
@@ -112,14 +119,167 @@ def _parse_schema_block(schema_description: str) -> dict[str, dict]:
 def _extract_filters(qlower: str, samples: dict[str, list[str]]) -> list[dict]:
     """Match real sample values against the question text, so a phrase like
     '...for the North region' becomes a WHERE filter on an actual known
-    value -- never an invented one."""
-    filters = []
+    value -- never an invented one. Every value named is kept ("online vs
+    retail store" filters to both); a value whose match lies inside a longer
+    matched value ("North" within "North East") is dropped."""
+    matches = []
     for column, values in samples.items():
         for value in values:
-            if re.search(rf"\b{re.escape(value.lower())}\b", qlower):
-                filters.append({"column": column, "op": "=", "value": value})
+            m = re.search(rf"\b{re.escape(value.lower())}\b", qlower)
+            if m:
+                matches.append((m.start(), m.end(), column, value))
+    kept = [
+        (start, end, column, value)
+        for start, end, column, value in matches
+        if not any((s2 <= start and end <= e2) and (e2 - s2) > (end - start) for s2, e2, _, _ in matches)
+    ]
+    kept.sort(key=lambda m: m[0])
+    return [{"column": column, "op": "=", "value": value} for _, _, column, value in kept]
+
+
+_MONTHS = {
+    "january": 1,
+    "february": 2,
+    "march": 3,
+    "april": 4,
+    "may": 5,
+    "june": 6,
+    "july": 7,
+    "august": 8,
+    "september": 9,
+    "october": 10,
+    "november": 11,
+    "december": 12,
+}
+_MONTH_NAMES = [name.capitalize() for name in _MONTHS]
+_MONTH_ABBREVIATIONS = {name[:3]: number for name, number in _MONTHS.items()} | {"sept": 9}
+_MONTH_WORD = r"(?P<month>" + "|".join(sorted(set(_MONTHS) | set(_MONTH_ABBREVIATIONS), key=len, reverse=True)) + r")"
+_MONTH_YEAR = re.compile(rf"\b{_MONTH_WORD}\.?\s*,?\s+(?P<year>(?:19|20)\d{{2}})\b")
+_YEAR_MONTH = re.compile(r"\b(?P<year>(?:19|20)\d{2})-(?P<month>0[1-9]|1[0-2])\b")
+# A bare month name only counts as a date after a preposition ("revenue in
+# March"); "may" never does on its own.
+_BARE_MONTH = re.compile(rf"\b(?:in|for|during|of)\s+{_MONTH_WORD}\b(?!\s*,?\s*(?:19|20)\d{{2}})")
+_YEAR = re.compile(r"(?<![\d-])\b(?P<year>(?:19|20)\d{2})\b(?!-\d)")
+_QUARTER_YEAR = re.compile(
+    r"\bq(?P<q>[1-4])\s*[-,/]?\s*(?P<year>(?:19|20)\d{2})\b|\b(?P<year2>(?:19|20)\d{2})\s*[-/]?\s*q(?P<q2>[1-4])\b"
+)
+_BARE_QUARTER = re.compile(r"\bq(?P<q>[1-4])\b")
+_RELATIVE_PERIOD = re.compile(
+    r"\b(?:last|this|previous|past|current|next)\s+(?:\d+\s+|few\s+)?"
+    r"(?:year|years|quarter|quarters|month|months|week|weeks|day|days)\b|\b(?:ytd|year to date|today|yesterday)\b"
+)
+_RANGE_CUE = re.compile(r"\b(?:from|between)\b")
+
+# Granularity cues, most specific first. "month" stays the default.
+_GRANULARITY_CUES = (
+    ("year", re.compile(r"\b(?:yearly|annual|annually|year over year|yoy|by year|per year|each year|by years)\b")),
+    ("quarter", re.compile(r"\b(?:quarter|quarters|quarterly)\b")),
+    ("week", re.compile(r"\b(?:week|weeks|weekly)\b")),
+    ("day", re.compile(r"\b(?:daily|by day|per day|each day|by date|day by day)\b")),
+)
+
+# Statistics the SQL path can't compute; asked for by name, they get an
+# honest "not supported" instead of a silently different aggregate.
+_UNSUPPORTED_STATS = re.compile(
+    r"\b(?P<stat>standard deviation|std dev|stddev|stdev|variance|percentile|percentiles|quantile|quantiles|"
+    r"quartile|quartiles|interquartile|mode|geometric mean|weighted average|weighted mean|correlation|"
+    r"correlated|regression|forecast|predict|projection)\b"
+)
+_MEDIAN = re.compile(r"\bmedian\b")
+_DISTINCT_CUE = re.compile(r"\b(?:unique|distinct|different)\b")
+_SHARE_CUE = re.compile(r"\b(?:percent|percentage|share|proportion|fraction|portion)\b|%\s*of\b")
+_MAX_WORD = re.compile(r"\bmax\b")
+_MIN_WORD = re.compile(r"\bmin\b")
+
+
+def _date_filters(qlower: str, date_column: str | None) -> tuple[list[dict], list[str]]:
+    """Calendar filters named in the question, and the distinct years mentioned.
+
+    Returns `(filters, years)`. Filters use ops the mock SQL generator turns
+    into `strftime()` comparisons: `year` ("2024"), `quarter` ("2024-Q1"),
+    `month` ("2024-03"), `quarter_of_year` ("1") and `month_of_year` ("03").
+    Several filters on the same column are OR'd.
+    """
+    if not date_column:
+        return [], []
+    filters: list[dict] = []
+    consumed: list[tuple[int, int]] = []
+
+    def month_number(word: str) -> int:
+        return _MONTHS.get(word) or _MONTH_ABBREVIATIONS[word]
+
+    for match in _MONTH_YEAR.finditer(qlower):
+        value = f"{match.group('year')}-{month_number(match.group('month')):02d}"
+        filters.append({"column": date_column, "op": "month", "value": value})
+        consumed.append(match.span())
+    for match in _YEAR_MONTH.finditer(qlower):
+        value = f"{match.group('year')}-{match.group('month')}"
+        filters.append({"column": date_column, "op": "month", "value": value})
+        consumed.append(match.span())
+    for match in _QUARTER_YEAR.finditer(qlower):
+        year, quarter = match.group("year") or match.group("year2"), match.group("q") or match.group("q2")
+        filters.append({"column": date_column, "op": "quarter", "value": f"{year}-Q{quarter}"})
+        consumed.append(match.span())
+    if not filters:
+        for match in _BARE_QUARTER.finditer(qlower):
+            filters.append({"column": date_column, "op": "quarter_of_year", "value": match.group("q")})
+    years = [m.group("year") for m in _YEAR.finditer(qlower)]
+    bare_years = [m.group("year") for m in _YEAR.finditer(qlower) if not any(a <= m.start() < b for a, b in consumed)]
+    if not filters:
+        for match in _BARE_MONTH.finditer(qlower):
+            if match.group("month") == "may":
+                continue
+            value = f"{month_number(match.group('month')):02d}"
+            filters.append({"column": date_column, "op": "month_of_year", "value": value})
+    if bare_years:
+        distinct = sorted(set(bare_years))
+        if len(distinct) > 1 and _RANGE_CUE.search(qlower):
+            distinct = [str(y) for y in range(int(distinct[0]), int(distinct[-1]) + 1)]
+        filters.extend({"column": date_column, "op": "year", "value": y} for y in distinct)
+    return filters, sorted(set(years))
+
+
+def _time_granularity(qlower: str) -> str:
+    for granularity, pattern in _GRANULARITY_CUES:
+        if pattern.search(qlower):
+            return granularity
+    return "month"
+
+
+def _text_column_mentions(qlower: str, columns: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
+    """Every categorical column the question names, as `(column, start, end)`
+    spans of the words that name it ("by region and category")."""
+    text_columns = [n for n, t in columns if _is_text_type(t)]
+    words = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[a-z0-9]+", qlower)]
+    mentions: list[tuple[str, int, int]] = []
+    i = 0
+    while i < len(words):
+        found = None
+        for width in (3, 2, 1):
+            chunk = words[i : i + width]
+            if len(chunk) < width:
+                continue
+            phrase = normalize(" ".join(w for w, _, _ in chunk))
+            for name in text_columns:
+                if normalize(name) == phrase:
+                    found = (name, chunk[0][1], chunk[-1][2], width)
+                    break
+            if found is None and width == 1:
+                for concept in _GROUPING_CONCEPTS:
+                    synonyms = [s for s in CONCEPT_SYNONYMS.get(concept, [concept]) if " " not in s and "_" not in s]
+                    if any(_word_matches_synonym(chunk[0][0], syn) for syn in synonyms):
+                        candidates = find_columns_for_concept(columns, concept, _is_text_type)
+                        if candidates:
+                            found = (candidates[0], chunk[0][1], chunk[0][2], 1)
+                            break
+            if found:
                 break
-    return filters
+        if found:
+            mentions.append(found[:3])
+            i += found[3]
+        else:
+            i += 1
+    return mentions
 
 
 _INTERROGATIVE_STOPWORDS = {
@@ -222,6 +382,10 @@ _GROUPING_NOUN_PATTERNS = (
 )
 
 
+def _join_or(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} or {items[-1]}"
+
+
 def _singular(word: str) -> str:
     if word.endswith("ies") and len(word) > 4:
         return word[:-3] + "y"
@@ -321,6 +485,8 @@ def _detect_unrecognized_filter_reference(
     if (
         candidate
         and candidate.lower() not in _INTERROGATIVE_STOPWORDS
+        and candidate.lower() not in _MONTHS
+        and candidate.lower() not in _MONTH_ABBREVIATIONS
         and candidate.lower() not in known_values_lower
         and candidate.lower() not in normalize(dimension_column).split()
     ):
@@ -429,8 +595,16 @@ class MockLLMClient(LLMClient):
 
         is_count_question = any(re.search(rf"\b{re.escape(h)}s?\b", qlower) for h in COUNT_HINTS)
         sort_phrase_hint = any(p in qlower for p in _ASC_PHRASES + _DESC_PHRASES)
-        rank_hint = any(h in qlower for h in _RANK_HINTS) or sort_phrase_hint
-        time_hint = any(h in qlower for h in _TIME_HINTS)
+        explicit_min = bool(_MIN_WORD.search(qlower))
+        rank_hint = (
+            any(h in qlower for h in _RANK_HINTS)
+            or sort_phrase_hint
+            or explicit_min
+            or bool(_MAX_WORD.search(qlower))
+            or bool(re.search(r"\bbottom\b", qlower))
+        )
+        granularity = _time_granularity(qlower)
+        time_hint = any(h in qlower for h in _TIME_HINTS) or granularity != "month"
         compare_hint = any(h in qlower for h in _COMPARE_HINTS)
         dist_hint = any(h in qlower for h in _DIST_HINTS)
         percent_change_hint = any(h in qlower for h in _PERCENT_CHANGE_HINTS)
@@ -473,6 +647,112 @@ class MockLLMClient(LLMClient):
         dimension_column = self._resolve_dimension_column(columns, qlower)
         date_column = self._resolve_date_column(columns, qlower)
         filters = _extract_filters(qlower, samples)
+        numeric_names = [n for n, t in columns if _is_numeric_type(t)]
+
+        def explain(message: str) -> str:
+            # An honest "can't answer that as asked". metric_column is set so the
+            # caller doesn't offer "pick a metric" follow-ups that wouldn't help.
+            return json.dumps(
+                base_plan(metric_column=metric_column or "*", date_column=date_column, clarification_needed=message)
+            )
+
+        # -- statistics and date phrasing the SQL path can't express: say so,
+        # rather than silently answering with a different aggregate or period.
+        column_words = {w for n, _ in columns for w in normalize(n).split()}
+        stat = _UNSUPPORTED_STATS.search(qlower)
+        if stat and not (set(normalize(stat.group("stat")).split()) & column_words):
+            example = metric_column or (numeric_names[0] if numeric_names else None)
+            return explain(
+                f"I can't compute a {stat.group('stat')} here. I can give a total, average, median, minimum, "
+                "maximum or count instead"
+                + (f" -- for example, 'average {humanize_identifier(example)}'." if example else ".")
+            )
+        relative = _RELATIVE_PERIOD.search(qlower)
+        if relative and date_column:
+            return explain(
+                f"I can't resolve relative dates like '{relative.group(0)}'. Name the period instead, for "
+                "example 'in 2024' or 'in March 2024', or ask for the trend over time."
+            )
+        date_filters, years = _date_filters(qlower, date_column)
+        multi_year = len([f for f in date_filters if f["op"] == "year"]) > 1
+        if multi_year and granularity == "month" and not any(h in qlower for h in ("month", "monthly")):
+            granularity = "year"
+        if multi_year:
+            time_hint = True
+
+        # -- "online vs retail store", "what share comes from North": several
+        # values of one column, or a share of the whole, are answered by
+        # breaking the metric down by that column.
+        filter_values: dict[str, int] = {}
+        for f in filters:
+            filter_values[f["column"]] = filter_values.get(f["column"], 0) + 1
+        compared_column = next((col for col, n in filter_values.items() if n > 1), None)
+        share_question = bool(_SHARE_CUE.search(qlower)) and not percent_change_hint
+        share_breakdown = False
+        if share_question and filters and dimension_column in (None, filters[0]["column"]):
+            share_breakdown = True
+            share_column = filters[0]["column"]
+            dimension_column = share_column
+            filters = [f for f in filters if f["column"] != share_column]
+            if not metric_column and not is_count_question:
+                metric_column = "*"
+        elif compared_column and dimension_column in (None, compared_column):
+            dimension_column = compared_column
+            compare_hint = True
+
+        # -- "how many unique customers": a distinct count of a categorical column.
+        distinct_column = None
+        distinct_cue = _DISTINCT_CUE.search(qlower)
+        mentions = _text_column_mentions(qlower, columns)
+        counted = re.search(
+            r"\b(?:how many|number of|count of)\s+(?:different\s+|unique\s+|distinct\s+)?([a-z]+)", qlower
+        )
+        counted_entity = None
+        if counted and counted.group(1) not in _RECORD_NOUNS:
+            counted_entity = next((col for col, start, _ in mentions if start == counted.start(1)), None)
+        if counted_entity and not distinct_cue:
+            # "how many customers bought X" counts customers, not order rows.
+            distinct_column = counted_entity
+            others = [col for col, _, _ in mentions if col != distinct_column]
+            dimension_column = next(iter(others), None) if re.search(r"\b(by|per|each|across)\b", qlower) else None
+        elif distinct_cue and (is_count_question or "count" in qlower):
+            distinct_column = next((col for col, start, _ in mentions if start > distinct_cue.start()), None)
+            if distinct_column is None:
+                return explain(
+                    "Which column's distinct values should I count? Name one, for example "
+                    f"'how many unique {humanize_identifier(mentions[0][0]) if mentions else 'values'}'."
+                )
+            others = [col for col, _, _ in mentions if col != distinct_column]
+            dimension_column = next(iter(others), None) if re.search(r"\b(by|per|each|across)\b", qlower) else None
+
+        # -- two groupings at once ("revenue by region and category"): the
+        # plan holds one, so ask which rather than silently dropping one.
+        filter_columns = {f["column"] for f in filters}
+        grouping_mentions = [m for m in mentions if m[0] not in filter_columns and m[0] != distinct_column]
+        grouping_columns = list(dict.fromkeys(m[0] for m in grouping_mentions))
+        if dimension_column in filter_columns and not share_breakdown and not compared_column and grouping_columns:
+            # "which customer in the North region...": group by the column the
+            # question asks about, not the one its filter value belongs to.
+            dimension_column = grouping_columns[0]
+        if (
+            len(grouping_columns) > 1
+            and _GROUPING_CUES.search(qlower)
+            and not _AMBIGUOUS_BEST_SELLING_RE.search(qlower)
+        ):
+            first, second = grouping_columns[0], grouping_columns[1]
+            start = next(m[1] for m in grouping_mentions if m[0] == first)
+            end = next(m[2] for m in grouping_mentions if m[0] == second)
+            span = qlower[min(start, end) : max(start, end)] if start < end else None
+            return json.dumps(
+                base_plan(
+                    metric_column=metric_column or "*",
+                    ambiguous_options=[first, second],
+                    missing_reference=span,
+                    clarification_needed=(
+                        f"I can break results down by one column at a time. Do you want them by {first} or by {second}?"
+                    ),
+                )
+            )
 
         # -- a grouping the data can't support: "top regions" on a dataset with no
         # region column must ask, not silently answer a different question.
@@ -489,7 +769,7 @@ class MockLLMClient(LLMClient):
                         clarification_needed=(
                             f"This dataset has no {display} column to group by. "
                             + (
-                                f"You could break it down by {', '.join(groupable)} instead."
+                                f"You could break it down by {_join_or(groupable)} instead."
                                 if groupable
                                 else "It has no categorical columns to group by."
                             )
@@ -511,7 +791,9 @@ class MockLLMClient(LLMClient):
                     )
                 )
 
-        if is_count_question:
+        if distinct_column:
+            metric_column = distinct_column
+        elif is_count_question:
             metric_column = "*"
         elif not metric_column:
             generic_agg_cue = (
@@ -561,11 +843,14 @@ class MockLLMClient(LLMClient):
             intent = "trend"
         elif time_hint and date_column and not dimension_column:
             intent = "trend"
+        elif time_hint and date_column and dimension_column and not rank_hint and not singular:
+            # "monthly revenue by region": the dimension broken down over time.
+            intent = "trend_by_dimension"
         elif (rank_hint or singular) and dimension_column:
             intent = "ranking"
             if singular and limit is None:
                 limit = 1
-        elif compare_hint and dimension_column:
+        elif (compare_hint or share_breakdown) and dimension_column:
             intent = "grouped_comparison"
         elif dist_hint and dimension_column:
             intent = "grouped_comparison"
@@ -574,10 +859,22 @@ class MockLLMClient(LLMClient):
         else:
             intent = "aggregation"
 
-        if is_count_question:
+        median = bool(_MEDIAN.search(qlower))
+        if median and (dimension_column or intent in ("trend", "trend_by_dimension", "percentage_change")):
+            return explain(
+                "I can compute a median over the whole dataset or a filtered part of it, but not per group "
+                "or per period yet. Ask for the average instead, or for the median without a breakdown."
+            )
+
+        if distinct_column:
+            aggregation = "count_distinct"
+        elif is_count_question or metric_column == "*":
             aggregation = "count"
+        elif median:
+            aggregation = "median"
+            intent = "aggregation"
         elif intent == "aggregation" and rank_hint:
-            aggregation = "min" if any(h in qlower for h in _MIN_HINTS) else "max"
+            aggregation = "min" if any(h in qlower for h in _MIN_HINTS) or explicit_min else "max"
         elif any(w in qlower for w in ["average", "avg", "mean"]):
             aggregation = "avg"
         else:
@@ -607,7 +904,8 @@ class MockLLMClient(LLMClient):
             aggregation=aggregation,
             dimension_column=dimension_column,
             date_column=date_column,
-            filters=filters,
+            filters=filters + date_filters,
+            time_granularity=granularity,
             chart_type=chart_type,
             sort_direction=sort_direction,
             sort_desc=(sort_direction == "desc"),
@@ -680,21 +978,33 @@ class MockLLMClient(LLMClient):
         where_sql = _build_where_clause(plan.get("filters") or [])
         metric_expr = "*" if metric == "*" else f'"{metric}"'
         limit_sql = f" LIMIT {int(limit)}" if limit else ""
+        if agg == "COUNT_DISTINCT":
+            agg, metric_expr = "COUNT", f"DISTINCT {metric_expr}"
+        if agg == "MEDIAN" and metric and metric != "*":
+            return _median_sql(table, metric, alias, plan.get("filters") or [])
+        period = _period_expression(date_col, plan.get("time_granularity") or "month") if date_col else None
 
+        filters = plan.get("filters") or []
+        # A time series has no place to plot rows without a date.
+        dated_where = _build_where_clause(filters, f'"{date_col}" IS NOT NULL') if date_col else where_sql
         if intent in ("trend", "percentage_change") and date_col and metric:
             return (
-                f'SELECT strftime(\'%Y-%m\', "{date_col}") AS period, {agg}({metric_expr}) AS "{alias}" '
-                f'FROM "{table}"{where_sql} GROUP BY period ORDER BY period{limit_sql}'
+                f'SELECT {period} AS period, {agg}({metric_expr}) AS "{alias}" '
+                f'FROM "{table}"{dated_where} GROUP BY period ORDER BY period{limit_sql}'
             )
         if intent == "trend_by_dimension" and date_col and dim and metric:
             return (
-                f'SELECT "{dim}", strftime(\'%Y-%m\', "{date_col}") AS period, {agg}({metric_expr}) AS "{alias}" '
-                f'FROM "{table}"{where_sql} GROUP BY "{dim}", period ORDER BY "{dim}", period'
+                f'SELECT "{dim}", {period} AS period, {agg}({metric_expr}) AS "{alias}" '
+                f'FROM "{table}"{dated_where} GROUP BY "{dim}", period ORDER BY "{dim}", period'
             )
         if intent in ("ranking", "grouped_comparison") and dim and metric:
             order = "DESC" if plan.get("sort_direction", "desc") != "asc" else "ASC"
+            # "Top customers" means named customers; rows with no value in the
+            # grouping column are left out of a ranking (but kept in a
+            # breakdown, where they're part of the total).
+            ranked_where = _build_where_clause(filters, f'"{dim}" IS NOT NULL') if intent == "ranking" else where_sql
             return (
-                f'SELECT "{dim}", {agg}({metric_expr}) AS "{alias}" FROM "{table}"{where_sql} '
+                f'SELECT "{dim}", {agg}({metric_expr}) AS "{alias}" FROM "{table}"{ranked_where} '
                 f'GROUP BY "{dim}" ORDER BY "{alias}" {order}{limit_sql}'
             )
         if metric:
@@ -720,11 +1030,71 @@ class MockLLMClient(LLMClient):
         except json.JSONDecodeError:
             metrics = {}
 
+        question_match = re.search(r"QUESTION: (.*?)\nSQL: ", user_prompt, re.DOTALL)
+        question = question_match.group(1) if question_match else ""
+
         if not preview or preview == "(no rows)":
             return "The query returned no rows, so there is nothing to report for this question."
         if metrics.get("no_data"):
             return "There is no data to compute this from: the dataset (or the filtered subset) has zero rows."
-        return _narrate_metrics(metrics, sql)
+        narrative = _narrate_metrics(metrics, sql)
+        share = _focus_share_sentence(question, preview, metrics, sql)
+        return f"{share} {narrative}" if share else narrative
+
+
+def _focus_share_sentence(question: str, preview: str, metrics: dict, sql: str) -> str | None:
+    """For "what percent of revenue comes from North", the share of the named
+    group, read from the grouped result's preview rows."""
+    alias, dimension, _, _ = _sql_labels(sql)
+    total = metrics.get("total")
+    if not (_SHARE_CUE.search(question.lower()) and dimension and total and _is_additive(alias)):
+        return None
+    for line in preview.splitlines()[1:]:
+        label, _, value = line.strip().rpartition(" ")
+        label = label.strip()
+        try:
+            number = float(value)
+        except ValueError:
+            continue
+        if label and re.search(rf"\b{re.escape(label.lower())}\b", question.lower()):
+            return (
+                f"{label} accounts for {format_percent(number / total * 100)} of {humanize_identifier(alias)} "
+                f"({format_number(number)} of {format_number(total)})."
+            )
+    return None
+
+
+def _period_noun(sql: str) -> str:
+    if "-Q'" in sql:
+        return "quarter"
+    if "'%Y-W%W'" in sql:
+        return "week"
+    if "'%Y-%m'" in sql:
+        return "month"
+    if "strftime('%Y', " in sql and "AS period" in sql:
+        return "year"
+    if re.search(r"\bdate\(", sql):
+        return "day"
+    return "period"
+
+
+def _filter_phrase(sql: str) -> str:
+    """'in 2024 for North', recovered from the WHERE clause of generated SQL."""
+    where = re.search(r"\bWHERE\b(.*?)(?:\bGROUP BY\b|\bORDER BY\b|\bLIMIT\b|$)", sql, re.DOTALL)
+    if not where:
+        return ""
+    clause = where.group(1)
+    parts = []
+    dates = re.findall(r"strftime\('%Y(?:-%m)?', \"[^\"]+\"\) = '([^']+)'", clause)
+    dates += re.findall(r"= '(\d{4}-Q[1-4])'", clause)
+    dates += [_MONTH_NAMES[int(m) - 1] for m in re.findall(r"strftime\('%m', \"[^\"]+\"\) = '(\d{2})'", clause)]
+    dates += [f"Q{q}" for q in re.findall(r"AS INTEGER\) \+ 2\) / 3\) = (\d)\b", clause)]
+    if dates:
+        parts.append("in " + " and ".join(dates))
+    values = re.findall(r"(?<!\) )\"[^\"]+\" = '((?:[^']|'')*)'", clause)
+    if values:
+        parts.append("for " + " and ".join(v.replace("''", "'") for v in values))
+    return " ".join(parts)
 
 
 def _sql_labels(sql: str) -> tuple[str | None, str | None, bool, int | None]:
@@ -746,7 +1116,8 @@ def _is_additive(alias: str | None) -> bool:
 
 def _narrate_metrics(metrics: dict, sql: str) -> str:
     alias, dimension, ascending, limit = _sql_labels(sql)
-    period_noun = "months" if "'%Y-%m'" in sql else "periods"
+    period_unit = _period_noun(sql)
+    period_noun = pluralize(period_unit)
     metric_label = humanize_identifier(alias) if alias else "value"
     dim_label = humanize_identifier(dimension) if dimension else "group"
     n = format_number
@@ -790,8 +1161,7 @@ def _narrate_metrics(metrics: dict, sql: str) -> str:
             parts.append(f"The peak was {metrics['top_entry']} at {n(metrics.get('top_value'))}.")
         pop = metrics.get("period_over_period_change_pct")
         if pop is not None:
-            latest = "month" if period_noun == "months" else "period"
-            parts.append(f"The latest {latest} changed {format_percent(pop, signed=True)} versus the one before.")
+            parts.append(f"The latest {period_unit} changed {format_percent(pop, signed=True)} versus the one before.")
         return " ".join(parts)
 
     # Grouped / ranked result with several rows
@@ -799,9 +1169,11 @@ def _narrate_metrics(metrics: dict, sql: str) -> str:
         count = metrics.get("row_count") or 0
         # The validator appends a safety LIMIT to every query, so a LIMIT only
         # means "top N" when it actually truncated the result.
-        limited = limit is not None and count >= limit
+        limited = (limit is not None and count >= limit) or re.search(r"\bWHERE\b", sql) is not None
         plural = pluralize(dim_label)
         scope = f"the {count} {plural} shown" if limited else f"all {count} {plural}"
+        if metrics.get("top_value") == metrics.get("bottom_value"):
+            return f"All {count} {plural} have the same {metric_label}: {n(metrics.get('top_value'))}."
         if ascending:
             lead = f"{metrics['bottom_entry']} has the lowest {metric_label} at {n(metrics.get('bottom_value'))}"
             tail = f"{metrics['top_entry']} is highest at {n(metrics.get('top_value'))}."
@@ -822,7 +1194,8 @@ def _narrate_metrics(metrics: dict, sql: str) -> str:
         if metrics.get("top_entry") is not None:
             superlative = "lowest" if ascending else "highest"
             return f"{metrics['top_entry']} has the {superlative} {metric_label}: {n(value)}."
-        return f"{metric_label.capitalize()} is {n(value)}."
+        phrase = _filter_phrase(sql)
+        return f"{metric_label.capitalize()}{' ' + phrase if phrase else ''} is {n(value)}."
 
     parts = []
     for key, val in metrics.items():
@@ -834,12 +1207,58 @@ def _narrate_metrics(metrics: dict, sql: str) -> str:
     return " ".join(parts) or "Results were computed from the executed query."
 
 
-def _build_where_clause(filters: list[dict]) -> str:
-    clauses = []
+def _filter_condition(f: dict) -> str | None:
+    column, value, op = f.get("column"), f.get("value"), (f.get("op") or "=").lower()
+    if not column or value is None:
+        return None
+    escaped_value = str(value).replace("'", "''")
+    if op == "year":
+        return f"strftime('%Y', \"{column}\") = '{escaped_value}'"
+    if op == "month":
+        return f"strftime('%Y-%m', \"{column}\") = '{escaped_value}'"
+    if op == "month_of_year":
+        return f"strftime('%m', \"{column}\") = '{escaped_value}'"
+    if op in ("quarter", "quarter_of_year"):
+        quarter = f"((CAST(strftime('%m', \"{column}\") AS INTEGER) + 2) / 3)"
+        if op == "quarter":
+            return f"strftime('%Y', \"{column}\") || '-Q' || {quarter} = '{escaped_value}'"
+        return f"{quarter} = {int(value) if str(value).isdigit() else 0}"
+    return f"\"{column}\" = '{escaped_value}'"
+
+
+def _filter_conditions(filters: list[dict]) -> list[str]:
+    """One condition per filtered column; several values of the same column are OR'd."""
+    by_column: dict[tuple[str, str], list[str]] = {}
     for f in filters:
-        column, value = f.get("column"), f.get("value")
-        if not column or value is None:
-            continue
-        escaped_value = str(value).replace("'", "''")
-        clauses.append(f"\"{column}\" = '{escaped_value}'")
+        condition = _filter_condition(f)
+        if condition:
+            by_column.setdefault((f["column"], (f.get("op") or "=").lower()), []).append(condition)
+    return [conds[0] if len(conds) == 1 else "(" + " OR ".join(conds) + ")" for conds in by_column.values()]
+
+
+def _build_where_clause(filters: list[dict], *extra: str) -> str:
+    clauses = [*_filter_conditions(filters), *extra]
     return f" WHERE {' AND '.join(clauses)}" if clauses else ""
+
+
+def _period_expression(date_col: str, granularity: str) -> str:
+    col = f'"{date_col}"'
+    if granularity == "year":
+        return f"strftime('%Y', {col})"
+    if granularity == "quarter":
+        return f"strftime('%Y', {col}) || '-Q' || ((CAST(strftime('%m', {col}) AS INTEGER) + 2) / 3)"
+    if granularity == "week":
+        return f"strftime('%Y-W%W', {col})"
+    if granularity == "day":
+        return f"date({col})"
+    return f"strftime('%Y-%m', {col})"
+
+
+def _median_sql(table: str, metric: str, alias: str, filters: list[dict]) -> str:
+    """SQLite has no MEDIAN(): average the middle one or two non-null values."""
+    conditions = " AND ".join([f'"{metric}" IS NOT NULL', *_filter_conditions(filters)])
+    source = f'FROM "{table}" WHERE {conditions}'
+    return (
+        f'SELECT AVG(v) AS "{alias}" FROM (SELECT "{metric}" AS v {source} ORDER BY v '
+        f"LIMIT 2 - (SELECT COUNT(*) {source}) % 2 OFFSET (SELECT (COUNT(*) - 1) / 2 {source}))"
+    )

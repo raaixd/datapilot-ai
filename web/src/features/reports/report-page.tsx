@@ -127,7 +127,7 @@ export default function ReportPage() {
             <>
               <header className="mb-10 border-b border-border pb-8">
                 <p className="text-xs font-medium text-fg-subtle">Analytical report</p>
-                <h1 className="mt-3 font-serif text-[34px] leading-[1.15] font-semibold tracking-[-0.015em] text-balance text-fg">
+                <h1 className="mt-3 font-serif text-[28px] leading-[1.15] font-semibold tracking-[-0.015em] text-balance text-fg sm:text-[34px]">
                   {r.title}
                 </h1>
                 <p className="mt-4 flex flex-wrap gap-x-2 text-[13px] text-fg-muted">
@@ -139,7 +139,7 @@ export default function ReportPage() {
                 </p>
               </header>
               <div
-                className="prose max-w-none prose-neutral dark:prose-invert prose-headings:scroll-mt-20 prose-headings:font-serif prose-headings:font-semibold prose-headings:tracking-[-0.01em] prose-h2:mt-12 prose-h2:border-t prose-h2:border-border prose-h2:pt-8 prose-h2:text-[22px] prose-h3:text-[17px] prose-p:text-[15px] prose-p:leading-[1.75] prose-a:text-info prose-strong:text-fg prose-code:rounded prose-code:bg-surface-2 prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:before:content-none prose-code:after:content-none prose-pre:border prose-pre:border-border prose-pre:bg-surface-2 prose-pre:text-fg prose-li:text-[15px] prose-table:text-[13px] prose-th:bg-surface-2 prose-th:px-3 prose-th:py-2 prose-th:font-medium prose-td:px-3 prose-td:py-2 prose-hr:border-border [&_h2:first-child]:mt-0 [&_h2:first-child]:border-0 [&_h2:first-child]:pt-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_td]:tabular-nums"
+                className="prose max-w-none prose-neutral dark:prose-invert prose-headings:scroll-mt-20 prose-headings:font-serif prose-headings:font-semibold prose-headings:tracking-[-0.01em] prose-h2:mt-12 prose-h2:border-t prose-h2:border-border prose-h2:pt-8 prose-h2:text-[22px] prose-h3:text-[17px] prose-p:text-[15px] prose-p:leading-[1.75] prose-a:text-info prose-strong:text-fg prose-code:rounded prose-code:bg-surface-2 prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:before:content-none prose-code:after:content-none prose-pre:border prose-pre:border-border prose-pre:bg-surface-2 prose-pre:text-fg prose-li:text-[15px] prose-table:text-[13px] prose-th:bg-surface-2 prose-th:px-3 prose-th:py-2 prose-th:font-sans prose-th:font-medium prose-th:tracking-normal prose-td:px-3 prose-td:py-2 prose-hr:border-border [&_h2:first-child]:mt-0 [&_h2:first-child]:border-0 [&_h2:first-child]:pt-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_td]:tabular-nums"
                 style={
                   {
                     "--tw-prose-body": "var(--fg-muted)",

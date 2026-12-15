@@ -1,6 +1,6 @@
 [project]
 name = "veridex"
-version = "1.0.0"
+version = "1.1.0"
 description = "Veridex: ask questions of your data in plain English and get answers you can verify."
 requires-python = ">=3.11"
 readme = "README.md"

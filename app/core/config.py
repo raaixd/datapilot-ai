@@ -83,7 +83,11 @@ class Settings:
 
     # --------------------------------------------------------- safety limits
     max_result_rows: int = field(default_factory=lambda: int(os.getenv("MAX_RESULT_ROWS", "1000")))
-    max_upload_mb: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "50")))
+    # Vercel rejects function request bodies over 4.5 MB before the app sees
+    # them, so the default there stays under that ceiling.
+    max_upload_mb: int = field(
+        default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB") or ("4" if os.getenv("VERCEL") else "50"))
+    )
     max_sql_repair_attempts: int = field(default_factory=lambda: int(os.getenv("MAX_SQL_REPAIR_ATTEMPTS", "2")))
 
     # ------------------------------------------------------------------- web
