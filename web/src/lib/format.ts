@@ -16,6 +16,34 @@ export function formatNumber(value: unknown): string {
   return decimal.format(value);
 }
 
+const fixedFormats = new Map<number, Intl.NumberFormat>();
+
+/**
+ * Decimal places that line a numeric column up: 0 for whole numbers, else the
+ * most any value uses (max 2), so 1,341.30 sits above 1,634.82. `null` means
+ * the column holds tiny values that need significant figures instead.
+ */
+export function columnFractionDigits(values: number[]): number | null {
+  let digits = 0;
+  for (const value of values) {
+    if (Number.isInteger(value)) continue;
+    const abs = Math.abs(value);
+    if (abs > 0 && abs < 0.01) return null;
+    digits = Math.max(digits, Math.abs(value * 10 - Math.round(value * 10)) < 1e-9 ? 1 : 2);
+  }
+  return digits;
+}
+
+/** A number with exactly `digits` decimals, for aligned table columns. */
+export function formatFixed(value: number, digits: number): string {
+  let format = fixedFormats.get(digits);
+  if (!format) {
+    format = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    fixedFormats.set(digits, format);
+  }
+  return format.format(value);
+}
+
 /** Short number for tiles and axes: 486K · 1.2M · 950 */
 export function formatCompact(value: unknown): string {
   if (!isNumeric(value)) return formatNumber(value);

@@ -102,7 +102,7 @@ export function useDeleteProject() {
   return useMutation({
     mutationFn: (id: string) => api.delete(`/projects/${id}`),
     onSuccess: (_data, id) => {
-      qc.removeQueries({ queryKey: keys.project(id) });
+      forgetDeleted(qc, keys.project(id));
       qc.invalidateQueries({ queryKey: keys.projects, exact: true });
     },
   });
@@ -151,6 +151,16 @@ export const useSuggestions = (id: string | undefined) =>
     staleTime: Infinity,
   });
 
+/**
+ * Drop cached data for something that was just deleted -- but only once the
+ * page showing it has unmounted. Removing an active query makes its observers
+ * refetch immediately, which 404s against the deleted resource.
+ */
+function forgetDeleted(qc: ReturnType<typeof useQueryClient>, queryKey: readonly unknown[]) {
+  void qc.cancelQueries({ queryKey });
+  window.setTimeout(() => qc.removeQueries({ queryKey, type: "inactive" }), 1000);
+}
+
 function invalidateProjectTree(qc: ReturnType<typeof useQueryClient>, projectId: string) {
   qc.invalidateQueries({ queryKey: keys.datasets(projectId) });
   qc.invalidateQueries({ queryKey: keys.project(projectId), exact: true });
@@ -182,7 +192,7 @@ export function useDeleteDataset(projectId: string) {
   return useMutation({
     mutationFn: (datasetId: string) => api.delete(`/datasets/${datasetId}`),
     onSuccess: (_data, datasetId) => {
-      qc.removeQueries({ queryKey: keys.dataset(datasetId) });
+      forgetDeleted(qc, keys.dataset(datasetId));
       invalidateProjectTree(qc, projectId);
       qc.invalidateQueries({ queryKey: keys.reports(projectId) });
     },
@@ -270,7 +280,7 @@ export function useDeleteReport(projectId: string) {
   return useMutation({
     mutationFn: (reportId: string) => api.delete(`/reports/${reportId}`),
     onSuccess: (_data, reportId) => {
-      qc.removeQueries({ queryKey: keys.report(reportId) });
+      forgetDeleted(qc, keys.report(reportId));
       qc.invalidateQueries({ queryKey: keys.reports(projectId) });
       qc.invalidateQueries({ queryKey: keys.projects, exact: true });
     },

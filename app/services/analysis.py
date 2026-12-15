@@ -50,7 +50,12 @@ _OPTION_COLUMN = re.compile(r"^(?P<label>.*?)\s*\((?P<column>[^()]+)\)\s*$")
 
 
 def build_clarifications(
-    question: str, options: list[str], *, was_planned: bool, has_date_column: bool
+    question: str,
+    options: list[str],
+    *,
+    was_planned: bool,
+    has_date_column: bool,
+    missing_reference: str | None = None,
 ) -> list[dict[str, str]]:
     """Turn bare clarification options into ready-to-ask follow-up questions.
 
@@ -66,7 +71,17 @@ def build_clarifications(
         match = _OPTION_COLUMN.match(option)
         column = (match.group("column") if match else option).strip()
         label = (match.group("label") if match else "").strip() or column.replace("_", " ")
-        if not was_planned:
+        if missing_reference:
+            pattern = rf"\b{re.escape(missing_reference)}\b"
+            spoken = column.replace("_", " ")
+            if missing_reference.endswith("s") and not spoken.endswith("s"):
+                spoken = spoken[:-1] + "ies" if re.search(r"[^aeiou]y$", spoken) else spoken + "s"
+            follow_up = (
+                re.sub(pattern, spoken, base, count=1, flags=re.IGNORECASE)
+                if re.search(pattern, base, re.IGNORECASE)
+                else f"{base} by {spoken}"
+            ) + "?"
+        elif not was_planned:
             follow_up = f"How has {column} changed over time?" if has_date_column else f"What is the total {column}?"
         else:
             follow_up = f"{base} by {column}?"
@@ -192,6 +207,7 @@ def run_analysis(session: Session, dataset: Dataset, runtime: DatasetRuntime, qu
             list(result.clarification_options),
             was_planned=result.plan is not None,
             has_date_column=any(c.inferred_type == "datetime" for c in runtime.profile.columns),
+            missing_reference=result.plan.missing_reference if result.plan else None,
         ),
         "notes": list(result.notes),
         "data_quality_warnings": [to_json_safe(vars(w)) for w in result.data_quality_warnings],
@@ -271,7 +287,11 @@ def to_payload(run: AnalysisRun) -> dict[str, Any]:
         "clarification_options": clarification_options,
         "clarifications": details.get("clarifications")
         or build_clarifications(
-            run.question, clarification_options, was_planned=details.get("plan") is not None, has_date_column=False
+            run.question,
+            clarification_options,
+            was_planned=details.get("plan") is not None,
+            has_date_column=False,
+            missing_reference=(details.get("plan") or {}).get("missing_reference"),
         ),
         "notes": details.get("notes") or [],
         "data_quality_warnings": details.get("data_quality_warnings") or [],

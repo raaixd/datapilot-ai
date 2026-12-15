@@ -91,6 +91,25 @@ class TableSchema:
             self.column_samples = {}
 
 
+_ALLOWED_SQLITE_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
+_BLOCKED_SQLITE_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"}
+
+
+def _read_only_authorizer(action, arg1, arg2, _db_name, _trigger):
+    """sqlite3 authorizer used while running generated SQL: allow reading
+    user tables and calling ordinary functions, deny everything else."""
+    recursive = getattr(sqlite3, "SQLITE_RECURSIVE", None)
+    if action == recursive:
+        return sqlite3.SQLITE_OK
+    if action not in _ALLOWED_SQLITE_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_READ and arg1 and arg1.lower().startswith("sqlite_"):
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION and arg2 and arg2.lower() in _BLOCKED_SQLITE_FUNCTIONS:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
 class AnalyticalDatabase:
     """A small, backend-agnostic wrapper around an in-process analytical DB.
 
@@ -321,9 +340,16 @@ class AnalyticalDatabase:
         """Execute an already-validated, read-only SQL statement and return a DataFrame."""
         if self.backend == "sqlite":
             conn = self._connect()
+            # Defense in depth behind app.agents.sql_validator: the engine
+            # itself refuses anything but reads of user tables while this
+            # statement runs, and only max_rows rows are ever materialized.
+            conn.set_authorizer(_read_only_authorizer)
             try:
-                df = pd.read_sql_query(sql, conn)
+                cursor = conn.execute(sql)
+                columns = [d[0] for d in cursor.description or ()]
+                df = pd.DataFrame.from_records(cursor.fetchmany(max_rows), columns=columns)
             finally:
+                conn.set_authorizer(None)
                 self._disconnect(conn)
         else:
             df = self._conn.execute(sql).fetch_df()

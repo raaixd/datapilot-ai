@@ -125,7 +125,8 @@ export default function DatasetLayout() {
             <p className="mt-2 text-[13px] text-fg-muted">{d.processing_error}</p>
           </div>
         ) : (
-          <Outlet />
+          // Keyed so drafts and scroll state never carry over to another dataset.
+          <Outlet key={datasetId} />
         )}
       </div>
 

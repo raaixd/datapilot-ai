@@ -272,7 +272,14 @@ export default function AskView() {
                 analysis={analysis}
                 busy={busy}
                 onAsk={ask}
-                onDelete={() => deleteAnalysis.mutate(analysis.id)}
+                onDelete={() =>
+                  deleteAnalysis.mutate(analysis.id, {
+                    onError: (error) =>
+                      toast.error("Couldn’t remove that question", {
+                        description: error instanceof ApiError ? error.message : undefined,
+                      }),
+                  })
+                }
               />
             ))}
             {pendingQuestion ? <PendingCard question={pendingQuestion} /> : null}

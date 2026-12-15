@@ -41,11 +41,14 @@ function ReportForm({ dataset, onDone }: { dataset: Dataset; onDone: () => void 
   const completed = (analyses ?? []).filter((a) => a.status === "completed");
 
   const [title, setTitle] = useState(`${datasetName(dataset.filename)} — analysis brief`);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(completed.map((a) => a.id)));
+  // null until the user changes the selection: "every completed finding",
+  // which stays correct when the analyses arrive after the dialog opens.
+  const [picked, setSelected] = useState<Set<string> | null>(null);
+  const selected = picked ?? new Set(completed.map((a) => a.id));
 
   const toggle = (id: string) =>
     setSelected((current) => {
-      const next = new Set(current);
+      const next = new Set(current ?? completed.map((a) => a.id));
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;

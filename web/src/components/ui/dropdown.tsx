@@ -1,5 +1,5 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import type { ComponentProps, ReactNode } from "react";
+import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 
@@ -31,10 +31,27 @@ export function DropdownMenuItem({
   icon,
   destructive,
   children,
+  asChild,
   ...props
 }: ComponentProps<typeof Menu.Item> & { icon?: ReactNode; destructive?: boolean }) {
+  // Radix Slot needs exactly one child, so with asChild the icon moves inside it.
+  const content =
+    asChild && isValidElement<{ children?: ReactNode }>(children) ? (
+      cloneElement(
+        children as ReactElement<{ children?: ReactNode }>,
+        undefined,
+        icon,
+        children.props.children,
+      )
+    ) : (
+      <>
+        {icon}
+        {children}
+      </>
+    );
   return (
     <Menu.Item
+      asChild={asChild}
       className={cn(
         "flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] text-fg outline-none select-none data-[disabled]:opacity-50 data-[highlighted]:bg-surface-2 [&_svg]:size-4 [&_svg]:text-fg-subtle",
         destructive && "text-critical data-[highlighted]:bg-critical-bg [&_svg]:text-critical",
@@ -42,8 +59,7 @@ export function DropdownMenuItem({
       )}
       {...props}
     >
-      {icon}
-      {children}
+      {content}
     </Menu.Item>
   );
 }

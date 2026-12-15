@@ -1,5 +1,5 @@
 import { Compass, TriangleAlert } from "lucide-react";
-import { isRouteErrorResponse, Link, useRouteError } from "react-router";
+import { isRouteErrorResponse, useNavigate, useRouteError } from "react-router";
 
 import { LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
@@ -13,17 +13,14 @@ export function NotFoundPage({
   title?: string;
   description?: string;
 }) {
+  const navigate = useNavigate();
   return (
     <EmptyState
       className="py-32"
       icon={<Compass />}
       title={title}
       description={description}
-      action={
-        <Link to="/">
-          <Button>Back to projects</Button>
-        </Link>
-      }
+      action={<Button onClick={() => navigate("/")}>Back to projects</Button>}
     />
   );
 }
@@ -64,9 +61,9 @@ export function RouteErrorPage() {
         <p className="mt-2 font-mono text-xs break-words text-fg-subtle">{message}</p>
         <div className="mt-6 flex justify-center gap-2">
           <Button onClick={() => window.location.reload()}>Reload</Button>
-          <a href="/">
-            <Button variant="ghost">Go home</Button>
-          </a>
+          <Button variant="ghost" onClick={() => window.location.assign("/")}>
+            Go home
+          </Button>
         </div>
       </div>
     </div>
