@@ -1,5 +1,5 @@
 """
-VERIDEX Observability and Metrics Engine.
+Observability: structured JSON logging, optional CloudWatch shipping and in-process request metrics.
 
 Provides structured JSON logging, CloudWatch log stream integration, and
 in-memory thread-safe metrics collection for operational and analytical monitoring.

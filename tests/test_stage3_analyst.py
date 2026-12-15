@@ -1,5 +1,5 @@
 """
-Tests for Stage 3: AI Analyst Engine, Self-Correcting SQL & Result Grounding.
+Tests for the self-correcting SQL loop, error classification and result grounding.
 """
 
 import unittest
@@ -40,11 +40,13 @@ class CustomMockClient(LLMClient):
 class TestStage3AnalystEngine(unittest.TestCase):
     def setUp(self):
         self.db = AnalyticalDatabase(backend="sqlite", path=":memory:")
-        self.df = pd.DataFrame({
-            "order_id": ["ORD-1", "ORD-2", "ORD-3"],
-            "region": ["North", "South", "East"],
-            "revenue": [150.0, 250.0, 350.0],
-        })
+        self.df = pd.DataFrame(
+            {
+                "order_id": ["ORD-1", "ORD-2", "ORD-3"],
+                "region": ["North", "South", "East"],
+                "revenue": [150.0, 250.0, 350.0],
+            }
+        )
         self.db.load_dataframe(self.df, "sales")
         self.profiler = DataProfiler()
         self.profile = self.profiler.profile(self.df, "sales")
@@ -55,7 +57,9 @@ class TestStage3AnalystEngine(unittest.TestCase):
 
     def test_classify_db_error(self):
         self.assertEqual(classify_db_error("sqlite3.OperationalError: no such column: foo"), "no_such_column")
-        self.assertEqual(classify_db_error("duckdb.BinderException: Referenced column 'bar' not found"), "no_such_column")
+        self.assertEqual(
+            classify_db_error("duckdb.BinderException: Referenced column 'bar' not found"), "no_such_column"
+        )
         self.assertEqual(classify_db_error("sqlite3.OperationalError: no such table: non_existent"), "no_such_table")
         self.assertEqual(classify_db_error("sqlite3.OperationalError: near 'WHERE': syntax error"), "syntax_error")
         self.assertEqual(classify_db_error("Conversion Error: Could not convert string to float"), "type_mismatch")
@@ -86,7 +90,9 @@ class TestStage3AnalystEngine(unittest.TestCase):
         client = CustomMockClient(plan_json, 'SELECT SUM("revenue") AS value FROM "sales"')
         orchestrator = Orchestrator(self.db, client)
 
-        result = orchestrator.analyze("What is the total revenue?", data_profile=self.profile, semantic_schema=self.semantic_schema)
+        result = orchestrator.analyze(
+            "What is the total revenue?", data_profile=self.profile, semantic_schema=self.semantic_schema
+        )
         self.assertTrue(result.success)
         self.assertIn("semantic_type=currency", client.last_planner_prompt)
         self.assertIn("semantic_type=currency", client.last_sql_prompt)

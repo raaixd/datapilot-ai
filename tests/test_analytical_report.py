@@ -1,5 +1,5 @@
 """
-Unit tests for the VERIDEX Grounded 10-Section Analytical Report Generator.
+Unit tests for the grounded analytical report generator.
 """
 
 from __future__ import annotations
@@ -168,7 +168,8 @@ class TestAnalyticalReportGenerator(unittest.TestCase):
         # 2. Data Quality
         dq = report.sections["data_quality"]
         self.assertEqual(len(dq["warnings"]), 1)
-        self.assertEqual(dq["warnings"][0]["column"] if "column" in dq["warnings"][0] else dq["warnings"][0]["issue"], "outliers")
+        self.assertEqual(dq["warnings"][0]["issue"], "outliers")
+        self.assertEqual(dq["warnings"][0]["column"], "revenue")
 
         # 3. Descriptive Statistics
         stats = report.sections["descriptive_statistics"]["columns"]
@@ -188,7 +189,12 @@ class TestAnalyticalReportGenerator(unittest.TestCase):
         # 6. Questions answered
         qa = report.sections["questions_answered"]
         self.assertEqual(len(qa), 2)
-        self.assertEqual(qa[0]["question"], "What is monthly revenue trend?" if "What is monthly revenue trend?" in qa[0]["question"] else qa[0]["question"])
+        self.assertEqual(
+            qa[0]["question"],
+            "What is monthly revenue trend?"
+            if "What is monthly revenue trend?" in qa[0]["question"]
+            else qa[0]["question"],
+        )
 
         # 8. Visualizations
         vis = report.sections["visualizations"]
@@ -212,17 +218,29 @@ class TestAnalyticalReportGenerator(unittest.TestCase):
         )
 
         md = report.to_markdown()
-        self.assertIn("# VERIDEX Analytical Report: Sales Growth", md)
-        self.assertIn("## 1. Executive Dataset Overview", md)
-        self.assertIn("## 2. Data Quality Assessment", md)
-        self.assertIn("## 3. Key Descriptive Statistics", md)
-        self.assertIn("## 4. Notable Trends & Temporal Patterns", md)
-        self.assertIn("## 5. Detected Anomalies & Outliers", md)
-        self.assertIn("## 6. Key Analytical Questions Answered", md)
-        self.assertIn("## 7. Strategic Findings", md)
-        self.assertIn("## 8. Supporting Grounded Visualizations", md)
-        self.assertIn("## 9. Verified SQL Queries & Audit Trail", md)
-        self.assertIn("## 10. Analytical Limitations & Governance Caveats", md)
+        self.assertTrue(md.startswith("# sales.csv analysis\n"))
+        self.assertIn("Sales Growth · sales.csv", md)
+        for heading in (
+            "## Summary",
+            "## Questions answered",
+            "## Dataset overview",
+            "## Data quality",
+            "## Numeric columns",
+            "## Trends",
+            "## Outliers",
+            "## Query audit trail",
+            "## Methodology and limitations",
+        ):
+            self.assertIn(heading, md)
+        # Every answered question appears with its insight and the SQL that produced it.
+        for r in self.analysis_results:
+            self.assertIn(f"### {r.question}", md)
+            if r.sql:
+                self.assertIn(r.sql, md)
+        self.assertNotIn("VERIDEX", md)
+
+        titled = generate_analytical_report(dataset_name="sales.csv", title="Q4 revenue review")
+        self.assertTrue(titled.to_markdown().startswith("# Q4 revenue review\n"))
 
         # Check JSON serialization
         d = report.to_dict()
@@ -241,7 +259,7 @@ class TestAnalyticalReportGenerator(unittest.TestCase):
         self.assertEqual(report.sections["overview"]["row_count"], 0)
         self.assertEqual(len(report.sections["questions_answered"]), 0)
         md = report.to_markdown()
-        self.assertIn("# VERIDEX Analytical Report", md)
+        self.assertIn("No questions have been answered", md)
 
 
 if __name__ == "__main__":

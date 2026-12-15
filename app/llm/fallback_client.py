@@ -74,8 +74,7 @@ class FallbackLLMClient(LLMClient):
             return result
         except Exception as primary_exc:
             logger.warning(
-                '{"event": "llm_fallback_triggered", "primary": "%s", "fallback": "%s",'
-                ' "reason": "%s"}',
+                '{"event": "llm_fallback_triggered", "primary": "%s", "fallback": "%s", "reason": "%s"}',
                 primary_name,
                 fallback_name,
                 type(primary_exc).__name__,
@@ -91,8 +90,7 @@ class FallbackLLMClient(LLMClient):
             return result
         except Exception as fallback_exc:
             logger.error(
-                '{"event": "llm_fallback_also_failed", "primary": "%s", "fallback": "%s",'
-                ' "fallback_reason": "%s"}',
+                '{"event": "llm_fallback_also_failed", "primary": "%s", "fallback": "%s", "fallback_reason": "%s"}',
                 primary_name,
                 fallback_name,
                 type(fallback_exc).__name__,

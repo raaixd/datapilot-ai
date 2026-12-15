@@ -68,8 +68,7 @@ class S3StorageBackend:
                 import boto3  # type: ignore[import]
             except ImportError as exc:
                 raise ImportError(
-                    "The 'boto3' package is required for S3StorageBackend. "
-                    "Install it with `pip install boto3`."
+                    "The 'boto3' package is required for S3StorageBackend. Install it with `pip install boto3`."
                 ) from exc
 
             session_kwargs: dict[str, Any] = {}
@@ -84,9 +83,7 @@ class S3StorageBackend:
             if self._access_key and self._secret_key:
                 client_kwargs["aws_access_key_id"] = self._access_key
                 client_kwargs["aws_secret_access_key"] = self._secret_key
-                logger.warning(
-                    "Using explicit AWS credentials. Prefer IAM roles when running inside AWS."
-                )
+                logger.warning("Using explicit AWS credentials. Prefer IAM roles when running inside AWS.")
 
             self._client = session.client("s3", **client_kwargs)
         return self._client
@@ -115,9 +112,7 @@ class S3StorageBackend:
             logger.debug("S3 GET s3://%s/%s bytes=%d", self._bucket, key, len(data))
             return data
         except Exception as exc:
-            err_code = getattr(getattr(exc, "response", {}), "get", lambda *a: None)(
-                "Error", {}
-            ).get("Code", "")
+            err_code = getattr(getattr(exc, "response", {}), "get", lambda *a: None)("Error", {}).get("Code", "")
             if err_code in ("NoSuchKey", "404") or "NoSuchKey" in str(exc):
                 raise FileNotFoundError(f"No S3 object found at key '{key}'.") from exc
             logger.error("S3 GET failed key=%s: %s", key, type(exc).__name__)
@@ -189,9 +184,7 @@ class S3StorageBackend:
                 "etag": resp.get("ETag", "").strip('"'),
             }
         except Exception as exc:
-            err_code = getattr(getattr(exc, "response", {}), "get", lambda *a: None)(
-                "Error", {}
-            ).get("Code", "")
+            err_code = getattr(getattr(exc, "response", {}), "get", lambda *a: None)("Error", {}).get("Code", "")
             if err_code in ("NoSuchKey", "404") or "NoSuchKey" in str(exc) or "404" in str(exc):
                 raise FileNotFoundError(f"No S3 object found at key '{key}'.") from exc
             logger.error("S3 get_object_metadata failed key=%s: %s", key, type(exc).__name__)

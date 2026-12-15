@@ -59,9 +59,8 @@ def validate_and_select_chart(
         # X-axis should be date/time or sequential
         if target_dim:
             dim_series = df[target_dim]
-            is_datetime = (
-                pd.api.types.is_datetime64_any_dtype(dim_series)
-                or any(k in str(target_dim).lower() for k in ("date", "month", "year", "day", "time", "period"))
+            is_datetime = pd.api.types.is_datetime64_any_dtype(dim_series) or any(
+                k in str(target_dim).lower() for k in ("date", "month", "year", "day", "time", "period")
             )
             if is_datetime:
                 return "line"

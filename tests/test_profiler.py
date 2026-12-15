@@ -127,10 +127,12 @@ class TestDataProfiler(unittest.TestCase):
         self.assertEqual(col.empty_text_pct, 25.0)  # 1 out of 4 is whitespace
 
     def test_general_memory_and_null_row_metrics(self):
-        df = pd.DataFrame({
-            "a": [1, None, 3],
-            "b": ["x", "y", "z"],
-        })
+        df = pd.DataFrame(
+            {
+                "a": [1, None, 3],
+                "b": ["x", "y", "z"],
+            }
+        )
         profile = self.profiler.profile(df)
 
         self.assertGreater(profile.memory_bytes, 0)
@@ -140,4 +142,3 @@ class TestDataProfiler(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

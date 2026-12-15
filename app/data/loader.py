@@ -1,15 +1,11 @@
 """
 Tabular file loading -- CSV and Excel.
 
-A single entry point (`load_tabular_file`) is used by the CLI demo, the
-FastAPI upload endpoint, and the Streamlit uploader, so all three surfaces
-handle file types identically and give the same error messages.
-
-NOTE ON TESTING: the CSV path and the .xlsx path (via `openpyxl`, which IS
-installed in this project's dev environment) are both exercised by
-tests/test_loader.py. `.xls` (old binary Excel format, via `xlrd`) is
-written the same way but xlrd was not installed here, so that specific
-branch is untested -- see the test file's docstring.
+A single entry point (`load_tabular_file`) is shared by the API upload
+endpoint, the ingestion pipeline, the Lambda processor and the CLI demo, so
+every surface handles file types identically and gives the same errors.
+`.xls` (legacy binary Excel) needs the optional `xlrd` package; without it
+a clear MissingOptionalDependencyError is raised.
 """
 
 from __future__ import annotations

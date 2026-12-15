@@ -67,11 +67,7 @@ def configure_logging(
     root_logger.handlers.clear()
 
     # Determine formatter
-    should_use_json = (
-        use_json
-        if use_json is not None
-        else os.getenv("LOG_FORMAT", "text").lower() == "json"
-    )
+    should_use_json = use_json if use_json is not None else os.getenv("LOG_FORMAT", "text").lower() == "json"
 
     console_handler = logging.StreamHandler(sys.stdout)
     if should_use_json:

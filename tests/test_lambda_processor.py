@@ -57,7 +57,7 @@ class TestLambdaProcessor:
                     "eventVersion": "2.1",
                     "eventSource": "aws:s3",
                     "s3": {
-                        "bucket": {"name": "test-datapilot-bucket"},
+                        "bucket": {"name": "test-veridex-bucket"},
                         "object": {"key": "raw/proj-101/ds-202/customers.csv"},
                     },
                 }

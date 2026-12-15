@@ -1,10 +1,31 @@
 [project]
 name = "veridex"
-version = "0.4.0"
-description = "VERIDEX -- Cloud-Native AI Data Analyst Platform"
+version = "1.0.0"
+description = "Veridex: ask questions of your data in plain English and get answers you can verify."
 requires-python = ">=3.11"
 readme = "README.md"
 license = { text = "MIT" }
+# Core runtime — also what the Vercel function installs. requirements.txt adds
+# the optional extras below for Docker / AWS deployments.
+dependencies = [
+  "pandas>=2.1",
+  "numpy>=1.26",
+  "openpyxl>=3.1",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic>=2.6",
+  "python-multipart>=0.0.9",
+  "reportlab>=4.0",
+  "sqlalchemy>=2.0",
+  "alembic>=1.13",
+  "anthropic>=0.25",
+  "openai>=1.0",
+]
+
+[project.optional-dependencies]
+gemini = ["google-generativeai>=0.8"]
+aws = ["boto3>=1.34", "watchtower>=3.0", "psycopg2-binary>=2.9"]
+dev = ["pytest>=8.0", "httpx>=0.27", "ruff>=0.6"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -17,6 +38,3 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 ignore = ["E501", "B008"]
-
-[tool.ruff.lint.per-file-ignores]
-"frontend/streamlit_app.py" = ["E402"]

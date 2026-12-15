@@ -1,30 +1,38 @@
+# Python
 __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-
-.env
 .venv/
 venv/
 
-# Local databases, storage emulation and generated reports -- never commit these
+# Environment
+.env
+.env.*
+!.env.example
+
+# Local state: metadata DB, storage emulation, generated reports
 *.db
 *.sqlite
 *.sqlite3
-data/*.db
-data/datapilot.db
-data/datapilot_meta.db
-data/veridex.db
-data/veridex_meta.db
 data/local_s3/
 outputs/
 
-# Terraform / cloud credentials
+# Web
+web/node_modules/
+web/dist/
+web/*.tsbuildinfo
+web/tsconfig.*.tsbuildinfo
+
+# Terraform
 .terraform/
 *.tfstate
 *.tfstate.backup
 
-.DS_Store
+# Deploy / editors / OS
+.vercel/
 .idea/
 .vscode/
+.DS_Store
+.vercel

@@ -29,12 +29,11 @@ VALID_CHART_TYPES = {"bar", "line", "pie", "scatter", "table"}
 
 class PlanValidationError(ValueError):
     """Raised when a plan (from the LLM or the mock client) doesn't satisfy
-    the structural contract the rest of the pipeline depends on. This is a
-    stdlib stand-in for what a pydantic validator would enforce -- there is
-    no network access to install `pydantic` in this project's dev
-    environment (see README, 'Structured plan validation'), so the same
-    checks a pydantic model would run in `__init__` are written out
-    explicitly here and run from `AnalysisPlan.validate()`."""
+    the structural contract the rest of the pipeline depends on.
+
+    Validation is hand-written (run from `AnalysisPlan.validate()`) so the
+    analysis core has no dependency on the web stack; the API mirrors the
+    same rules as a pydantic model in app/api/schemas/analyses.py."""
 
 
 @dataclass
@@ -94,7 +93,9 @@ def describe_schema_text(schema: dict[str, TableSchema], semantic_schema: Any = 
     """Render the schema in the compact pipe format the mock client (and the
     real-LLM prompt) both parse. Includes semantic type metadata when provided."""
     lines = []
-    sem_cols = {c.name: c for c in semantic_schema.columns} if semantic_schema and hasattr(semantic_schema, "columns") else {}
+    sem_cols = (
+        {c.name: c for c in semantic_schema.columns} if semantic_schema and hasattr(semantic_schema, "columns") else {}
+    )
     for table in schema.values():
         lines.append(f"TABLE {table.name}: ({table.row_count} rows)")
         for col_name, col_type in table.columns:

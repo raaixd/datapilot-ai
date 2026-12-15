@@ -19,7 +19,7 @@ DESIGN DECISIONS:
 - delete_object is a no-op if the file does not exist (S3 semantics).
 - Thread safety: individual reads/writes on modern OS filesystems are
   effectively atomic at the OS level for small files. For the access
-  patterns in DataPilot (one write per upload, reads during analysis),
+  patterns in Veridex (one write per upload, reads during analysis),
   no additional locking is required.
 """
 
@@ -42,7 +42,7 @@ class LocalStorageBackend:
 
     def __init__(self, root: str = "data/local_s3"):
         """Args:
-            root: Root directory for the local storage tree. Created if absent.
+        root: Root directory for the local storage tree. Created if absent.
         """
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
@@ -110,11 +110,7 @@ class LocalStorageBackend:
             return []
         if prefix_path.is_file():
             return [str(prefix_path.relative_to(self._root)).replace(os.sep, "/")]
-        return [
-            str(p.relative_to(self._root)).replace(os.sep, "/")
-            for p in prefix_path.rglob("*")
-            if p.is_file()
-        ]
+        return [str(p.relative_to(self._root)).replace(os.sep, "/") for p in prefix_path.rglob("*") if p.is_file()]
 
     def list_objects(self, prefix: str = "") -> list[str]:
         """List all object keys matching the given prefix."""

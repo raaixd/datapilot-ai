@@ -1,13 +1,13 @@
 """
-Command-line demo of the full pipeline, requiring only the core
-dependencies (pandas, numpy, reportlab) -- no FastAPI/Streamlit/plotly
-needed. Useful for a quick interview demo or for verifying a fresh clone
-works before installing the web-layer dependencies. Supports .csv, .xlsx,
-and .xls via the same app/data/loader.py used by the API and Streamlit app.
+Run one question through the full pipeline from the command line.
+
+Needs only the core dependencies -- no server or browser -- so it is a quick
+way to check that a fresh clone works. Accepts .csv, .xlsx and .xls via the
+same loader the API uses.
 
 Usage:
-    PYTHONPATH=. python3 scripts/demo_cli.py "What is the total revenue by region?"
-    PYTHONPATH=. python3 scripts/demo_cli.py --file path/to/other.xlsx "How many orders are there?"
+    PYTHONPATH=. python scripts/demo_cli.py "What is the total revenue by region?"
+    PYTHONPATH=. python scripts/demo_cli.py --file path/to/other.xlsx "How many orders are there?"
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from app.reports.markdown_report import render_markdown_report
 
 def main() -> int:
     configure_logging()
-    parser = argparse.ArgumentParser(description="DataPilot AI command-line demo")
+    parser = argparse.ArgumentParser(description="Veridex command-line demo")
     parser.add_argument("question", help="Business question to ask")
     parser.add_argument(
         "--file",

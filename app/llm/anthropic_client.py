@@ -1,13 +1,10 @@
 """
-Anthropic-backed LLM client.
+Anthropic and Ollama LLM clients.
 
-NOTE ON TESTING: this file was written to the same `LLMClient` interface as
-`MockLLMClient` and is syntax-checked, but it has NOT been executed against
-the live Anthropic API in this environment (no network access / no API key
-available here). Exercise it locally with a real ANTHROPIC_API_KEY before
-relying on it. The application, tests, and evaluation harness all default
-to MockLLMClient (LLM_PROVIDER=mock) specifically so they don't need this
-file to work.
+Both implement the same `LLMClient` interface as `MockLLMClient`. The test
+suite and evaluation harness use the mock so they never need network access
+or an API key; tests/test_llm_clients.py covers these clients with the SDKs
+mocked out.
 """
 
 from __future__ import annotations
@@ -16,7 +13,7 @@ from app.llm.base import LLMClient
 
 
 class AnthropicLLMClient(LLMClient):
-    def __init__(self, api_key: str, model: str = "claude-sonnet-4-6"):
+    def __init__(self, api_key: str, model: str = "claude-sonnet-5-5"):
         try:
             import anthropic  # type: ignore
         except ImportError as exc:

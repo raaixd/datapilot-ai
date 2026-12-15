@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db.models import AnalysisQuery, AnalysisResultModel, AnalysisRun, Insight
 from app.db.repositories.base import BaseRepository
@@ -43,14 +43,24 @@ class AnalysisRepository(BaseRepository):
         stmt = select(AnalysisRun).where(AnalysisRun.id == analysis_id)
         return self.session.scalars(stmt).first()
 
-    def list_analysis_runs(
-        self, dataset_id: str | None = None, limit: int = 100, offset: int = 0
-    ) -> list[AnalysisRun]:
+    def list_analysis_runs(self, dataset_id: str | None = None, limit: int = 100, offset: int = 0) -> list[AnalysisRun]:
         stmt = select(AnalysisRun)
         if dataset_id:
             stmt = stmt.where(AnalysisRun.dataset_id == dataset_id)
         stmt = stmt.order_by(AnalysisRun.started_at.desc()).limit(limit).offset(offset)
         return list(self.session.scalars(stmt).all())
+
+    def count_analysis_runs(self, dataset_id: str) -> int:
+        stmt = select(func.count()).select_from(AnalysisRun).where(AnalysisRun.dataset_id == dataset_id)
+        return int(self.session.scalar(stmt) or 0)
+
+    def delete_analysis_run(self, analysis_id: str) -> bool:
+        run = self.get_analysis_run(analysis_id)
+        if run is None:
+            return False
+        self.session.delete(run)
+        self.session.flush()
+        return True
 
     def complete_analysis_run(
         self,

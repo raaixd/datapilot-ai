@@ -1,13 +1,9 @@
 """
 Tests for app/data/loader.py.
 
-Both the CSV path and the .xlsx path are genuinely exercised here: unlike
-fastapi/streamlit/plotly, `openpyxl` IS installed in this project's dev
-environment, so Excel loading is real, tested functionality, not just
-written-and-hoped code. The .xls (legacy binary Excel) branch uses `xlrd`,
-which is NOT installed here -- that specific branch is exercised only via
-test_xls_missing_dependency_raises_helpful_error, which confirms the
-missing-dependency error path (not the happy path) actually works.
+Both the CSV and .xlsx paths are exercised end to end. The .xls (legacy
+binary Excel) branch needs the optional `xlrd` package, which is not a
+default dependency, so only its missing-dependency error path is tested.
 """
 
 import io
@@ -50,9 +46,8 @@ class TestLoader(unittest.TestCase):
             load_tabular_file("/dev/null", "data.pdf")
 
     def test_xls_missing_dependency_raises_helpful_error(self):
-        # xlrd is genuinely not installed in this environment -- this proves
-        # the missing-optional-dependency error path actually fires and is
-        # actionable, rather than surfacing a raw traceback.
+        # xlrd is optional and not installed by default: the error must be
+        # actionable rather than a raw traceback.
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "data.xls")
             with open(path, "wb") as f:

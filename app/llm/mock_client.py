@@ -25,7 +25,9 @@ import re
 
 from app.agents.intent_hints import COUNT_HINTS, DESCRIPTIVE_STATS_HINTS, DUPLICATE_HINTS, MISSING_DATA_HINTS
 from app.analytics.metrics import compute_metric_alias
+from app.core.formatting import format_number, format_percent, humanize_identifier, pluralize
 from app.data.column_matcher import (
+    CONCEPT_SYNONYMS,
     extract_limit,
     find_columns_for_concept,
     is_singular_ranking_phrase,
@@ -57,6 +59,8 @@ _PERCENT_CHANGE_HINTS = ["percentage change", "percent change", "% change", "gro
 _ANOMALY_HINTS = ["anomaly", "anomalies", "outlier", "outliers", "unusual value", "irregular value", "suspicious value"]
 _DECLINE_HINTS = ["declining", "decreasing", "dropped", "falling", "which products experienced decline"]
 _AMBIGUOUS_BEST_SELLING = ["best-selling", "best selling", "best seller", "most popular"]
+# Words that, after "by"/"in", make a "best-selling" question unambiguous.
+_METRIC_WORDS = ["revenue", "sales", "units", "units sold", "quantity", "amount", "orders"]
 _ASC_PHRASES = ["ascending order", "lowest to highest", "smallest to largest", "increasing order"]
 _DESC_PHRASES = ["descending order", "highest to lowest", "largest to smallest", "decreasing order"]
 
@@ -86,9 +90,7 @@ def _parse_schema_block(schema_description: str) -> dict[str, dict]:
             current_table = line[len("TABLE ") :].split(" ")[0].strip(":")
             tables[current_table] = {"columns": [], "samples": {}}
         elif line.startswith("- ") and current_table:
-            m = re.match(
-                r"-\s*(\w+)\s*\(([^,\)]+)(?:[^\)]*)\)(?:\s*\[[^\]]*\])?(?:\s*values:\s*\[(.*)\])?", line
-            )
+            m = re.match(r"-\s*(\w+)\s*\(([^,\)]+)(?:[^\)]*)\)(?:\s*\[[^\]]*\])?(?:\s*values:\s*\[(.*)\])?", line)
             if m:
                 col_name, col_type, values_blob = m.group(1), m.group(2).strip(), m.group(3)
                 tables[current_table]["columns"].append((col_name, col_type))
@@ -135,6 +137,76 @@ _INTERROGATIVE_STOPWORDS = {
 }
 
 
+# Words that legitimately follow "by" without naming a categorical column.
+_BY_NON_DIMENSIONS = set(_METRIC_WORDS) | {
+    "month",
+    "months",
+    "monthly",
+    "year",
+    "years",
+    "yearly",
+    "quarter",
+    "quarters",
+    "week",
+    "weeks",
+    "day",
+    "days",
+    "date",
+    "time",
+    "period",
+    "periods",
+    "value",
+    "volume",
+    "count",
+    "number",
+    "percentage",
+    "percent",
+    "far",
+    "how",
+    "much",
+    "default",
+    "itself",
+    "name",
+}
+_GROUPING_CONCEPTS = ("product", "region", "category", "channel", "customer")
+_GROUPING_CUES = re.compile(r"\b(by|per|each|which|what|top|bottom|across|between)\b")
+
+
+def _missing_dimension_reference(qlower: str, columns: list[tuple[str, str]], rank_hint: bool) -> str | None:
+    """Name a grouping concept the question asks for but the schema lacks.
+
+    Only fires when the question actually groups ("by region", "top regions",
+    "which region") and the concept word appears as a whole word -- a stray
+    substring is never enough.
+    """
+    if not (rank_hint or _GROUPING_CUES.search(qlower)):
+        return None
+    # "sales by country": an explicit group-by on a word no column or concept explains.
+    by_match = re.search(r"\bby\s+(?:the\s+|each\s+|total\s+)?([a-z]+)", qlower)
+    if by_match:
+        word = by_match.group(1)
+        known = (
+            word in _BY_NON_DIMENSIONS
+            or any(mentioned_in_text(name, word) or normalize(word) in normalize(name).split() for name, _ in columns)
+            or any(
+                re.fullmatch(rf"{re.escape(syn)}(e?s)?", word)
+                for synonyms in CONCEPT_SYNONYMS.values()
+                for syn in synonyms
+                if " " not in syn and "_" not in syn
+            )
+        )
+        if not known:
+            return f"'{word}'"
+    for concept in _GROUPING_CONCEPTS:
+        synonyms = [syn for syn in CONCEPT_SYNONYMS.get(concept, [concept]) if " " not in syn and "_" not in syn]
+        if not any(re.search(rf"\b{re.escape(syn)}(e?s)?\b", qlower) for syn in synonyms):
+            continue
+        if find_columns_for_concept(columns, concept, _is_text_type):
+            return None
+        return concept
+    return None
+
+
 def _detect_unrecognized_filter_reference(
     question: str, dimension_column: str | None, samples: dict[str, list[str]]
 ) -> str | None:
@@ -155,8 +227,7 @@ def _detect_unrecognized_filter_reference(
     against) and that column's values were actually sampled (see
     app/data/database.py's column_samples -- capped at 30 distinct
     values, so a high-cardinality dimension isn't checked this way at
-    all, which is a known/accepted gap for a rule-based mock -- see
-    README "Known limitations").
+    all, which is a known/accepted gap for a rule-based mock).
     """
     if not dimension_column or dimension_column not in samples:
         return None
@@ -298,8 +369,12 @@ class MockLLMClient(LLMClient):
         if any(h in qlower for h in DESCRIPTIVE_STATS_HINTS):
             return json.dumps(base_plan(intent="descriptive_stats", chart_type="table"))
 
-        # -- ambiguity: a phrase with more than one plausible metric interpretation
-        if any(h in qlower for h in _AMBIGUOUS_BEST_SELLING):
+        # -- ambiguity: a phrase with more than one plausible metric interpretation,
+        # unless the question already names the metric ("best-selling product by revenue")
+        names_metric = any(
+            _is_numeric_type(sqltype) and mentioned_in_text(name, qlower) for name, sqltype in columns
+        ) or any(re.search(rf"\b(by|in|of)\s+(total\s+)?{re.escape(word)}\b", qlower) for word in _METRIC_WORDS)
+        if any(h in qlower for h in _AMBIGUOUS_BEST_SELLING) and not names_metric:
             revenue_cols = find_columns_for_concept(columns, "revenue", _is_numeric_type)
             quantity_cols = find_columns_for_concept(columns, "quantity", _is_numeric_type)
             if revenue_cols and quantity_cols:
@@ -322,6 +397,26 @@ class MockLLMClient(LLMClient):
         dimension_column = self._resolve_dimension_column(columns, qlower)
         date_column = self._resolve_date_column(columns, qlower)
         filters = _extract_filters(qlower, samples)
+
+        # -- a grouping the data can't support: "top regions" on a dataset with no
+        # region column must ask, not silently answer a different question.
+        if dimension_column is None:
+            missing = _missing_dimension_reference(qlower, columns, rank_hint)
+            if missing:
+                # Sampled columns are the low-cardinality categoricals -- the ones worth grouping by.
+                groupable = [n for n, _ in columns if n in samples] or [n for n, t in columns if _is_text_type(t)]
+                return json.dumps(
+                    base_plan(
+                        clarification_needed=(
+                            f"This dataset has no {missing} column to group by. "
+                            + (
+                                f"You could break it down by {', '.join(groupable)} instead."
+                                if groupable
+                                else "It has no categorical columns to group by."
+                            )
+                        ),
+                    )
+                )
 
         if not filters:
             unrecognized = _detect_unrecognized_filter_reference(question, dimension_column, samples)
@@ -353,7 +448,7 @@ class MockLLMClient(LLMClient):
                         date_column=date_column,
                         clarification_needed=(
                             f"I can see you're asking about '{table_name}', but I'm not sure which "
-                            f"measurement you'd like -- could you specify one of: "
+                            f"measurement you'd like — could you specify one of: "
                             f"{', '.join(n for n, t in columns if _is_numeric_type(t))}?"
                         ),
                     )
@@ -529,49 +624,135 @@ class MockLLMClient(LLMClient):
 
     # -- insight narration ------------------------------------------------
     def _insight(self, user_prompt: str) -> str:
+        """Deterministic narrative built strictly from the computed metrics.
+
+        Every number in the output comes from METRICS (computed in pandas from
+        the executed query's full result), never from guesswork. The SQL is
+        read only to recover labels: the metric alias, the grouping column and
+        the sort direction.
+        """
         metrics_match = re.search(r"METRICS:\n([\s\S]*)", user_prompt)
         preview_match = re.search(r"RESULT_PREVIEW:\n([\s\S]*?)\nMETRICS:", user_prompt)
+        sql_match = re.search(r"SQL: (.*?)\nRESULT_PREVIEW:", user_prompt, re.DOTALL)
         preview = preview_match.group(1).strip() if preview_match else ""
+        sql = sql_match.group(1) if sql_match else ""
         try:
             metrics = json.loads(metrics_match.group(1)) if metrics_match else {}
         except json.JSONDecodeError:
             metrics = {}
 
         if not preview or preview == "(no rows)":
-            return "The query returned no rows, so no insight can be reported for this question."
-
+            return "The query returned no rows, so there is nothing to report for this question."
         if metrics.get("no_data"):
-            return "There is no data to compute this from -- the dataset (or the filtered subset) has zero rows."
+            return "There is no data to compute this from: the dataset (or the filtered subset) has zero rows."
+        return _narrate_metrics(metrics, sql)
 
-        parts = []
-        for key, val in metrics.items():
-            if key in (
-                "row_count",
-                "column_count",
-                "total",
-                "average",
-                "min",
-                "max",
-                "top_entry",
-                "top_value",
-                "trend_direction",
-                "period_over_period_change_pct",
-                "no_data",
-            ):
-                continue
-            if val is None:
-                continue
-            if key not in ("declining_entities", "increasing_entities", "flat_entities", "entities_analyzed"):
-                parts.append(f"The computed {key.replace('_', ' ')} is {val}.")
-        if metrics.get("top_entry"):
-            parts.append(f"The highest value belongs to '{metrics['top_entry']}'.")
-        if metrics.get("declining_entities"):
-            parts.append(f"Declining: {', '.join(metrics['declining_entities'])}.")
-        if metrics.get("row_count") is not None and not parts:
-            parts.append(f"The underlying query returned {metrics['row_count']} row(s).")
-        if not parts:
-            parts.append("Results were computed successfully from the executed SQL query.")
+
+def _sql_labels(sql: str) -> tuple[str | None, str | None, bool, int | None]:
+    """(metric alias, grouping column, ascending order?, LIMIT value) recovered from generated SQL."""
+    aliases = re.findall(r'AS "([^"]+)"', sql)
+    alias = aliases[-1] if aliases else None
+    dim_match = re.search(r'GROUP BY "([^"]+)"', sql)
+    dimension = dim_match.group(1) if dim_match else None
+    order_match = re.search(r"ORDER BY .*?\b(ASC|DESC)\b", sql, re.IGNORECASE)
+    ascending = bool(order_match and order_match.group(1).upper() == "ASC")
+    limit_match = re.search(r"\bLIMIT\s+(\d+)", sql, re.IGNORECASE)
+    limit = int(limit_match.group(1)) if limit_match else None
+    return alias, dimension, ascending, limit
+
+
+def _is_additive(alias: str | None) -> bool:
+    return bool(alias) and alias.startswith(("total_", "count_", "row_count"))
+
+
+def _narrate_metrics(metrics: dict, sql: str) -> str:
+    alias, dimension, ascending, limit = _sql_labels(sql)
+    period_noun = "months" if "'%Y-%m'" in sql else "periods"
+    metric_label = humanize_identifier(alias) if alias else "value"
+    dim_label = humanize_identifier(dimension) if dimension else "group"
+    n = format_number
+
+    # Per-entity trend ("which products are declining?")
+    if "entities_analyzed" in metrics:
+        analyzed = metrics.get("entities_analyzed") or 0
+        declining = metrics.get("declining_entities") or []
+        increasing = metrics.get("increasing_entities") or []
+        if not analyzed:
+            return f"No {pluralize(dim_label)} have at least two periods of data, so no trend can be measured."
+        plural = pluralize(dim_label)
+        if declining and len(declining) == analyzed:
+            return f"All {analyzed} {plural} declined between their first and last period: {', '.join(declining)}."
+        if increasing and len(increasing) == analyzed:
+            return f"All {analyzed} {plural} grew between their first and last period: {', '.join(increasing)}."
+        if not declining:
+            return f"None of the {analyzed} {plural} declined between their first and last period."
+        sentence = (
+            f"{len(declining)} of {analyzed} {plural} declined between their first and last period "
+            f"({', '.join(declining)})"
+        )
+        if increasing:
+            sentence += f", while {', '.join(increasing)} grew"
+        return sentence + "."
+
+    # Time series
+    if "first_period" in metrics:
+        first_v, last_v = metrics.get("first_value"), metrics.get("last_value")
+        direction = "rose" if (last_v or 0) > (first_v or 0) else "fell" if (last_v or 0) < (first_v or 0) else "held"
+        overall = metrics.get("overall_change_pct")
+        sentence = (
+            f"{metric_label.capitalize()} {direction} from {n(first_v)} in {metrics['first_period']} "
+            f"to {n(last_v)} in {metrics['last_period']}"
+        )
+        if overall is not None and direction != "held":
+            sentence += f" ({format_percent(overall, signed=True)})"
+        sentence += f" across {metrics.get('period_count', metrics.get('row_count'))} {period_noun}."
+        parts = [sentence]
+        if metrics.get("top_entry") is not None:
+            parts.append(f"The peak was {metrics['top_entry']} at {n(metrics.get('top_value'))}.")
+        pop = metrics.get("period_over_period_change_pct")
+        if pop is not None:
+            latest = "month" if period_noun == "months" else "period"
+            parts.append(f"The latest {latest} changed {format_percent(pop, signed=True)} versus the one before.")
         return " ".join(parts)
+
+    # Grouped / ranked result with several rows
+    if metrics.get("top_entry") is not None and metrics.get("total") is not None:
+        count = metrics.get("row_count") or 0
+        # The validator appends a safety LIMIT to every query, so a LIMIT only
+        # means "top N" when it actually truncated the result.
+        limited = limit is not None and count >= limit
+        plural = pluralize(dim_label)
+        scope = f"the {count} {plural} shown" if limited else f"all {count} {plural}"
+        if ascending:
+            lead = f"{metrics['bottom_entry']} has the lowest {metric_label} at {n(metrics.get('bottom_value'))}"
+            tail = f"{metrics['top_entry']} is highest at {n(metrics.get('top_value'))}."
+        else:
+            lead = f"{metrics['top_entry']} leads with {n(metrics.get('top_value'))} in {metric_label}"
+            tail = f"{metrics.get('bottom_entry')} is lowest at {n(metrics.get('bottom_value'))}."
+        if _is_additive(alias) and metrics.get("total"):
+            focus = metrics.get("bottom_value") if ascending else metrics.get("top_value")
+            share = (focus or 0) / metrics["total"] * 100
+            lead += f", {format_percent(share)} of the {n(metrics['total'])} across {scope}."
+        else:
+            lead += f" among {scope}."
+        return f"{lead} {tail}"
+
+    # Single row: a plain aggregate, or a ranking narrowed to one entry
+    if alias and alias in metrics:
+        value = metrics[alias]
+        if metrics.get("top_entry") is not None:
+            superlative = "lowest" if ascending else "highest"
+            return f"{metrics['top_entry']} has the {superlative} {metric_label}: {n(value)}."
+        return f"{metric_label.capitalize()} is {n(value)}."
+
+    parts = []
+    for key, val in metrics.items():
+        if key in ("row_count", "column_count") or val is None or isinstance(val, (list, dict)):
+            continue
+        parts.append(f"{humanize_identifier(key).capitalize()}: {n(val) if isinstance(val, (int, float)) else val}.")
+    if not parts and metrics.get("row_count") is not None:
+        parts.append(f"The query returned {n(metrics['row_count'])} rows.")
+    return " ".join(parts) or "Results were computed from the executed query."
 
 
 def _build_where_clause(filters: list[dict]) -> str:
